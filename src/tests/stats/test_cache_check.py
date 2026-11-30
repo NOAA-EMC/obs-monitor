@@ -114,9 +114,39 @@ def test_same_file_elsewhere_still_matches(setup):
     other.parent.mkdir()
     other.write_bytes(setup["diag"].read_bytes())
     st = setup["diag"].stat()
-    os.utime(other, (st.st_atime, st.st_mtime))
+    os.utime(other, ns=(st.st_atime_ns, st.st_mtime_ns))
     want = cc.expected(setup["obs"], "stationPressure", setup["domains"], setup["grid"], other)
     assert cc.check(setup["cached"], want) is None
+
+
+def test_fingerprint_keeps_nanoseconds(setup):
+    os.utime(setup["diag"], ns=(1_700_000_000_123_456_789,) * 2)
+    fp = cc.SourceFingerprint.of(setup["diag"])
+    assert fp.mtime_ns == 1_700_000_000_123_456_789
+    key = cc.CacheKey(SUMMARY_VERSION, "0" * 16, fp)
+    assert key.attrs()["obsmon_source_mtime_ns"] == 1_700_000_000_123_456_789
+
+
+def test_sub_second_change_is_seen_after_a_round_trip(tmp_path, setup):
+    """Written to netCDF and read back, the time is exact, so a rewrite within the same second is caught."""
+    os.utime(setup["diag"], ns=(1_700_000_000_100_000_000,) * 2)
+    want = cc.expected(setup["obs"], "stationPressure", setup["domains"], setup["grid"], setup["diag"])
+    ds = setup["cached"].copy()
+    ds.attrs = {k: v for k, v in ds.attrs.items() if not k.startswith("obsmon_")}
+    cached = read_summary(write_summary(ds, tmp_path / "again.nc", want))
+    assert cached.attrs["obsmon_source_mtime_ns"] == 1_700_000_000_100_000_000
+    assert cc.check(cached, want) is None
+    os.utime(setup["diag"], ns=(1_700_000_000_900_000_000,) * 2)
+    later = cc.expected(setup["obs"], "stationPressure", setup["domains"], setup["grid"], setup["diag"])
+    assert cc.check(cached, later) == "diag file changed"
+
+
+def test_summary_with_old_seconds_attr_is_recomputed(setup):
+    """Summaries from before mtime_ns stored whole seconds under another name: recomputed once."""
+    ds = setup["cached"].copy()
+    ns = ds.attrs.pop("obsmon_source_mtime_ns")
+    ds.attrs["obsmon_source_mtime"] = ns // 1_000_000_000
+    assert cc.check(ds, setup["want"]) == "no diag file recorded"
 
 
 @pytest.mark.parametrize("attrs, reason", [

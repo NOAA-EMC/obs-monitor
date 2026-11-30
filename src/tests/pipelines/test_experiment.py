@@ -135,8 +135,11 @@ class TestRuns:
         assert (tmp_path / "out" / TS_PNG).is_file()
         assert not [p for p in (tmp_path / "work").rglob("*") if p.is_file()]     # extracted files removed
         assert len(list(com.rglob("*.tar.gz"))) == len(CYCLES)                     # tarballs untouched
-        with patch.object(runmod, "read_ioda", side_effect=AssertionError("re-read")):
-            assert exp("--config", cfg) == 0                               # re-extracted files match: cache used
+        with patch.object(runmod, "reduce_cycle", wraps=runmod.reduce_cycle) as reduce, \
+                patch.object(runmod, "read_ioda", wraps=runmod.read_ioda) as reads:
+            assert exp("--config", cfg) == 0
+        assert reduce.call_count == 0          # re-extracted files match: every summary comes from the cache
+        assert reads.call_count == 1           # only the newest cycle, for the latest-cycle maps
         (cache,) = cache_folders(tmp_path / "out")
         info = json.loads((cache / experiment.INPUT_INFO).read_text())
         assert info["type"] == "com" and info["comroot"] == str(com) and info["run"] == "gdas"

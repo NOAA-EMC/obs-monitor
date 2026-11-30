@@ -56,7 +56,9 @@ class ObsSpaceStatus:
 
     ``missing_cycles`` lists every cycle with no data in the figures;
     ``stale_cycles`` says why for the ones that had only an out-of-date cached
-    summary and no diag file to recompute it from.
+    summary and no diag file to recompute it from. ``figures`` lists the PNGs
+    this run wrote (relative to the output folder); the next run into the same
+    folder uses it to remove figures it no longer makes.
 
     * ``ok``: data for every cycle, no figure failed (figures may be *skipped*,
       e.g. per-channel figures not implemented yet; see ``figures_skipped``)
@@ -74,6 +76,7 @@ class ObsSpaceStatus:
     unreadable_cycles: dict[str, str] = field(default_factory=dict)     # cycle -> error
     stale_cycles: dict[str, str] = field(default_factory=dict)          # cycle -> why the cache didn't apply
     figures_written: int = 0
+    figures: list[str] = field(default_factory=list)
     figures_failed: list[str] = field(default_factory=list)
     figures_skipped: list[str] = field(default_factory=list)
     error: str | None = None
@@ -204,6 +207,7 @@ def _run_obs_space(rc: RunConfig, obs: ObsSpaceConfig, inv: Inventory, domains, 
             latest = _latest_diag(rc, obs, variable, inv, newest_read)
         result = plot_obs_space(stacked, obs.label, specs, rc.output_dir, latest=latest)
         status.figures_written += len(result.written)
+        status.figures += [_relative(p, rc.output_dir) for p in result.written]
         status.figures_failed += [f"{variable}: {d}: {e}" for d, e in result.failed]
         status.figures_skipped += [f"{variable}: {d}: {e}" for d, e in result.skipped]
 
@@ -219,15 +223,60 @@ def _run_obs_space(rc: RunConfig, obs: ObsSpaceConfig, inv: Inventory, domains, 
     return status
 
 
+def _relative(path: Path, root: Path) -> str:
+    try:
+        return str(Path(path).resolve().relative_to(Path(root).resolve()))
+    except ValueError:
+        return str(path)
+
+
+def _previous_figures(output_dir: Path) -> dict[str, list[str]]:
+    """``{obs space: [figure, ...]}`` from the last run's status file in ``output_dir``, if there is one."""
+    try:
+        old = json.loads((output_dir / STATUS_FILE).read_text())
+        return {s["obs_space"]: list(s.get("figures") or []) for s in old["obs_spaces"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def remove_old_figures(output_dir: Path, previous: dict[str, list[str]], statuses: Sequence["ObsSpaceStatus"]) -> int:
+    """
+    Remove figures the last run into ``output_dir`` wrote for these obs spaces
+    and this run didn't, so the folder never shows a figure this run couldn't
+    make (e.g. every cycle's summary went stale). Only PNGs the last run's
+    status file lists, inside ``output_dir`` and not symlinks, are touched;
+    obs spaces this run didn't include are left alone.
+    """
+    root = output_dir.resolve()
+    removed = 0
+    for st in statuses:
+        keep = set(st.figures)
+        for rel in previous.get(st.obs_space, []):
+            if rel in keep or not isinstance(rel, str) or not rel.endswith(".png"):
+                continue
+            path = output_dir / rel
+            if path.is_symlink() or not path.is_file() or root not in path.resolve().parents:
+                continue
+            path.unlink()
+            removed += 1
+            logger.info("%s: removed %s (not made by this run)", st.obs_space, rel)
+    return removed
+
+
 def run_window(rc: RunConfig, *, default_figures: Sequence[FigureSpec] | None = None,
                write_status: bool = True) -> RunResult:
     """
     Make every figure for every obs space in ``rc`` and (by default) write
     ``obsmon_status.json`` to ``rc.output_dir``. Never raises for data problems.
+
+    When it writes the status file it also removes figures that the previous
+    run into the same folder made for these obs spaces and this run didn't
+    (see :func:`remove_old_figures`), so a rerun never leaves out-of-date PNGs.
     """
     domains, grid = load_regions()
     default_figures = default_figures or load_default_figures()
     rc.output_dir.mkdir(parents=True, exist_ok=True)
+    previous = _previous_figures(rc.output_dir) if write_status else {}
     inv = build_inventory(rc.locators, list(rc.cycles), rc.obs_space_names)
 
     statuses = []
@@ -245,6 +294,9 @@ def run_window(rc: RunConfig, *, default_figures: Sequence[FigureSpec] | None = 
     result = RunResult([format_cycle(c) for c in rc.cycles], str(rc.output_dir), statuses)
     logger.info(result.summary_line())
     if write_status:
+        removed = remove_old_figures(rc.output_dir, previous, statuses)
+        if removed:
+            logger.info("Removed %d figure(s) from the last run that this run didn't make", removed)
         path = rc.output_dir / STATUS_FILE
         path.write_text(json.dumps(result.to_dict(), indent=2))
         logger.info("Status written to %s", path)
