@@ -41,11 +41,11 @@ import numpy as np
 import pandas as pd
 import xarray as xr
 
-from obs_monitor.config.figures import CHANNEL_TYPES, FigureSpec
+from obs_monitor.config.figures import FigureSpec
 from obs_monitor.stats.summary import FIELD_QC, QC_CLASSES, _class_masks
 
 from obs_monitor.plotting.figures import build_figure
-from obs_monitor.plotting.naming import build_site_radiance_filename, channel_label, stat_name
+from obs_monitor.plotting.naming import stat_name
 
 logger = logging.getLogger(__name__)
 
@@ -164,24 +164,19 @@ def count_series_dataset(stacked: xr.Dataset, field: str, qcs: Sequence[str],
     )
 
 
-def latest_points_dataset(ds: xr.Dataset, field: str, cycle: datetime, channel: int | None = None) -> xr.Dataset:
+def latest_points_dataset(ds: xr.Dataset, field: str, cycle: datetime) -> xr.Dataset:
     """
     The newest cycle's observations, shaped for the latest-cycle maps:
     ``latitude``/``longitude`` on ``Location``, one boolean variable per QC
     class (same rules as the summaries, see :mod:`obs_monitor.stats.summary`),
     and ``<qc>_<field>`` with the field's value where the observation is in
     that class (NaN elsewhere). ``ds`` is :func:`obs_monitor.io.read_ioda`
-    output; for a multi-channel file pass ``channel``, a single-channel file is squeezed.
+    output; a single-channel file is squeezed.
     """
     if "channel" in ds.dims:
-        if channel is not None:
-            if channel not in ds["channel"].values:
-                raise KeyError(f"diag file has no channel {channel}")
-            ds = ds.sel(channel=channel, drop=True)
-        elif ds.sizes["channel"] == 1:
-            ds = ds.isel(channel=0, drop=True)
-        else:
-            raise ValueError("multi-channel diag file: pass channel=")
+        if ds.sizes["channel"] != 1:
+            raise ValueError("latest-cycle maps for multi-channel obs spaces are not implemented yet")
+        ds = ds.isel(channel=0, drop=True)
     if field not in ds:
         raise KeyError(f"diag file has no '{field}'")
     values = ds[field].values.astype(float)
@@ -194,50 +189,6 @@ def latest_points_dataset(ds: xr.Dataset, field: str, cycle: datetime, channel: 
     return xr.Dataset(data, coords={"latitude": ("Location", ds["latitude"].values),
                                     "longitude": ("Location", ds["longitude"].values)},
                       attrs={**ds.attrs, "cycle": f"{cycle:%Y%m%d%H}"})
-
-
-def _qc_domain(stacked: xr.Dataset, var: str, qc: str, domain: str) -> xr.DataArray:
-    if var not in stacked:
-        raise KeyError(f"summary has no '{var}'")
-    if domain not in stacked["domain"].values:
-        raise KeyError(f"domain '{domain}' not in regions.yaml")
-    return stacked[var].sel(qc_class=qc, domain=domain)
-
-
-def channel_matrix_dataset(stacked: xr.Dataset, field: str, stat: str, qc: str, domain: str) -> xr.Dataset:
-    """``<field>_<stat>`` for one QC class and domain as a ``(channel, cycle)`` matrix (``value``)."""
-    da = _qc_domain(stacked, f"{field}_{stat}", qc, domain).transpose("channel", "cycle")
-    return xr.Dataset({"value": da.astype(float)}, attrs=dict(stacked.attrs))
-
-
-def channel_window_dataset(stacked: xr.Dataset, qc: str, domain: str) -> xr.Dataset:
-    """
-    One number per channel over the window, for ``ChannelSummaryFigure``:
-    ``count`` (total O-F obs) and ``mean_<field>``, the count-weighted mean
-    over cycles (every ob counts once, as in :func:`gridded_dataset`).
-    """
-    out = {"count": _qc_domain(stacked, "ombg_count", qc, domain).fillna(0).sum("cycle")}
-    for f in ("ombg", "oman"):
-        if f"{f}_mean" not in stacked:
-            continue
-        n = _qc_domain(stacked, f"{f}_count", qc, domain).fillna(0)
-        m = _qc_domain(stacked, f"{f}_mean", qc, domain)
-        total = (m.fillna(0) * n).sum("cycle")
-        count = n.sum("cycle")
-        out[f"mean_{f}"] = (total / count).where(count > 0)
-    return xr.Dataset(out, attrs=dict(stacked.attrs))
-
-
-def channel_series_dataset(stacked: xr.Dataset, channel: int, qc: str, domain: str) -> xr.Dataset:
-    """One channel's time series for ``ChannelSeriesFigure``: counts by QC class, mean O-F/O-A, O-F std."""
-    one = stacked.sel(channel=channel)
-    data = {f"count_{q}": ("analysisCycle", _qc_domain(one, "ombg_count", q, domain).values.astype(float))
-            for q in QC_CLASSES}
-    for f in ("ombg", "oman"):
-        if f"{f}_mean" in one:
-            data[f"mean_{f}"] = ("analysisCycle", _qc_domain(one, f"{f}_mean", qc, domain).values.astype(float))
-    data["std_ombg"] = ("analysisCycle", _qc_domain(one, "ombg_std", qc, domain).values.astype(float))
-    return xr.Dataset(data, coords={"analysisCycle": stacked["cycle"].values}, attrs=dict(stacked.attrs))
 
 
 # ---------------------------------------------------------------------------
@@ -296,7 +247,6 @@ def plot_obs_space(
     specs: Sequence[FigureSpec],
     output_dir: str | Path,
     latest: tuple[datetime, xr.Dataset] | None = None,
-    site: str | None = None,
 ) -> PlotResult:
     """
     Make every figure in ``specs`` for one obs space and variable.
@@ -316,9 +266,6 @@ def plot_obs_space(
         ``(cycle, read_ioda output)`` for the newest cycle in the window with a
         diag file, for the latest-cycle maps (``spec.latest``). ``None``: those
         figures are skipped.
-    site
-        File stem for the website's radiance images (``<instrument>_<satellite>``,
-        see :func:`~obs_monitor.plotting.naming.site_name`). Default ``ob_type``.
     """
     result = PlotResult()
     if stacked is None:
@@ -327,29 +274,11 @@ def plot_obs_space(
     if "channel" in stacked.dims and stacked.sizes["channel"] == 1:
         # One channel (e.g. VIIRS AOD) is just one field: plot it like conventional data, same file names.
         stacked = stacked.isel(channel=0, drop=True)
-    if "channel" not in stacked.dims:
-        _plot_specs(stacked, ob_type, [s for s in specs if s.type not in CHANNEL_TYPES], output_dir, latest, result)
-        result.skipped += [(_describe(s), "needs a multi-channel obs space") for s in specs if s.type in CHANNEL_TYPES]
+    if "channel" in stacked.dims:
+        # Multi-channel radiance figures (per channel, channel x cycle heatmap) come with Phase C.
+        result.skipped += [(_describe(s), "per-channel figures not implemented yet") for s in specs]
         return result
 
-    # Radiances: each figure once per channel, plus the website's sensor-page images.
-    have = [int(c) for c in stacked["channel"].values]
-    for spec in specs:
-        if spec.type in CHANNEL_TYPES:
-            _plot_channel_spec(stacked, site or ob_type, spec, have, output_dir, result)
-            continue
-        wanted = list(spec.channels or have)
-        result.skipped += [(f"{_describe(spec)} ch{c}", "channel not in the summaries")
-                           for c in wanted if c not in have]
-        for c in (c for c in wanted if c in have):
-            _plot_specs(stacked.sel(channel=c, drop=True), channel_label(ob_type, c), [spec], output_dir,
-                        latest, result, channel=c)
-    return result
-
-
-def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], output_dir: str | Path,
-                latest: tuple[datetime, xr.Dataset] | None, result: PlotResult, channel: int | None = None) -> None:
-    """Summary and latest-cycle figures for one set of fields: no channels, or one channel of a radiance."""
     variable = stacked.attrs.get("variable", "")
     points: dict[str, xr.Dataset] = {}
     for spec in specs:
@@ -360,7 +289,7 @@ def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], 
         try:
             if spec.latest:
                 if spec.field not in points:
-                    points[spec.field] = latest_points_dataset(latest[1], spec.field, latest[0], channel)
+                    points[spec.field] = latest_points_dataset(latest[1], spec.field, latest[0])
                 ds = points[spec.field]
                 stat = f"{spec.qc}_{spec.field}" if spec.type == "scatter_map" else spec.type
                 fig_spec = {"field": spec.field, "qcs": list(spec.qcs), **spec.options}
@@ -406,47 +335,4 @@ def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], 
         except Exception as exc:  # noqa: BLE001 - one bad figure must not stop the rest
             logger.exception("Figure failed: %s %s", ob_type, desc)
             result.failed.append((desc, f"{type(exc).__name__}: {exc}"))
-
-
-def _plot_channel_spec(stacked: xr.Dataset, ob_type: str, spec: FigureSpec, have: list[int],
-                       output_dir: str | Path, result: PlotResult) -> None:
-    """One of the website's sensor-page images (channel_heatmap / channel_summary / channel_series)."""
-    desc = _describe(spec)
-    cycle = f"{pd.to_datetime(stacked['cycle'].values[-1]):%Y%m%d%H}"
-    domain, qc = spec.options.get("domain", "Global"), spec.qc or "assimilated"
-    units = stacked.attrs.get("units", "")
-    variable = stacked.attrs.get("variable", "")
-    jobs = []                       # (dataset, figure spec dict, description)
-    try:
-        if spec.type == "channel_heatmap":
-            diverging = spec.stat == "mean" and spec.field in ("ombg", "oman")
-            title = (f"{ob_type} {spec.qc.title()} {STAT_LABELS[spec.stat]} {FIELD_LABELS[spec.field]} by channel, "
-                     f"{domain}")
-            label = "count" if spec.stat == "count" else (f"{FIELD_LABELS[spec.field]} ({units})" if units
-                                                          else FIELD_LABELS[spec.field])
-            jobs.append((channel_matrix_dataset(stacked, spec.field, spec.stat, spec.qc, domain),
-                         {"diverging": diverging, "colorbar_label": label, "title": title, **spec.options,
-                          "filename": build_site_radiance_filename(spec.type, ob_type, cycle)}, desc))
-        elif spec.type == "channel_summary":
-            jobs.append((channel_window_dataset(stacked, qc, domain),
-                         {"title": f"{ob_type} {domain}, {qc} obs, {_cycle_span(stacked)}", "qc": qc, "units": units,
-                          **spec.options, "filename": build_site_radiance_filename(spec.type, ob_type, cycle)}, desc))
-        else:
-            wanted = list(spec.channels or have)
-            result.skipped += [(f"{desc} ch{c}", "channel not in the summaries") for c in wanted if c not in have]
-            for c in (c for c in wanted if c in have):
-                jobs.append((channel_series_dataset(stacked, c, qc, domain),
-                             {"title": f"{ob_type} channel {c} {domain}, {qc} obs", "qc": qc, "units": units,
-                              **spec.options,
-                              "filename": build_site_radiance_filename(spec.type, ob_type, cycle, c)}, f"{desc} ch{c}"))
-    except KeyError as exc:
-        result.skipped.append((desc, str(exc)))
-        return
-    for ds, fig_spec, d in jobs:
-        try:
-            fig = build_figure(spec.type, ds, fig_spec, ob_type, variable, spec.type, Path(output_dir))
-            result.written += fig.save()
-            result.failed += [(f"{d} -> {path.name}", err) for path, err in fig.failed]
-        except Exception as exc:  # noqa: BLE001 - one bad figure must not stop the rest
-            logger.exception("Figure failed: %s %s", ob_type, d)
-            result.failed.append((d, f"{type(exc).__name__}: {exc}"))
+    return result
