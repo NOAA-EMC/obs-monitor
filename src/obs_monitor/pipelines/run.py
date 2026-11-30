@@ -52,19 +52,28 @@ STATUS_FILE = "obsmon_status.json"
 @dataclass
 class ObsSpaceStatus:
     """
-    Outcome for one obs space. ``status``:
+    Outcome for one obs space.
 
-    ``missing_cycles`` lists every cycle with no data in the figures;
-    ``stale_cycles`` says why for the ones that had only an out-of-date cached
-    summary and no diag file to recompute it from. ``figures`` lists the PNGs
-    this run wrote (relative to the output folder); the next run into the same
-    folder uses it to remove figures it no longer makes.
+    ``status`` is one of:
 
     * ``ok``: data for every cycle, no figure failed (figures may be *skipped*,
       e.g. per-channel figures not implemented yet; see ``figures_skipped``)
     * ``partial``: some cycles missing/unreadable, or some figures failed
     * ``no_data``: nothing for any cycle in the window
     * ``failed``: an error stopped this obs space, or every figure failed
+
+    ``missing_cycles`` lists every cycle that has no data in the figures, for
+    any reason.
+
+    ``stale_cycles`` explains some of those gaps. It maps a cycle to the reason
+    its cached summary could not be used (e.g. ``"summary version 1, current
+    2"``), for cycles where the summary was out of date and the diag file was
+    no longer there to recompute it. Every cycle in it is also in
+    ``missing_cycles``.
+
+    ``figures`` lists the PNGs this run wrote, relative to the output folder.
+    The next run into the same folder uses it to remove figures that run no
+    longer makes.
     """
 
     obs_space: str
@@ -74,7 +83,7 @@ class ObsSpaceStatus:
     cycles_expected: int = 0
     missing_cycles: list[str] = field(default_factory=list)
     unreadable_cycles: dict[str, str] = field(default_factory=dict)     # cycle -> error
-    stale_cycles: dict[str, str] = field(default_factory=dict)          # cycle -> why the cache didn't apply
+    stale_cycles: dict[str, str] = field(default_factory=dict)          # cycle -> why the cached summary was not used
     figures_written: int = 0
     figures: list[str] = field(default_factory=list)
     figures_failed: list[str] = field(default_factory=list)
@@ -121,23 +130,23 @@ def _summaries_for_variable(rc: RunConfig, obs: ObsSpaceConfig, variable: str, i
         cache = rc.summary_path(obs, variable, cycle)
         path = inv.path(obs.name, cycle)
         try:
-            want = cache_check.expected(obs, variable, domains, grid, path)
+            expected_key = cache_check.expected(obs, variable, domains, grid, path)
         except OSError as exc:                      # diag file vanished between inventory and now
             logger.warning("%s %s %s: cannot stat %s: %s", obs.name, variable, label, path, exc)
-            path, want = None, cache_check.expected(obs, variable, domains, grid, None)
+            path, expected_key = None, cache_check.expected(obs, variable, domains, grid, None)
 
         cached = read_summary(cache)
         if cached is not None:
-            why = cache_check.check(cached, want)
-            if why is None:
+            stale_reason = cache_check.check(cached, expected_key)
+            if stale_reason is None:
                 out[cycle] = cached
                 continue
             if path is None:
                 logger.warning("%s %s %s: cached summary not used (%s) and no diag file to recompute it",
-                               obs.name, variable, label, why)
-                status.stale_cycles[label] = why
+                               obs.name, variable, label, stale_reason)
+                status.stale_cycles[label] = stale_reason
                 continue
-            logger.info("%s %s %s: recomputing (%s)", obs.name, variable, label, why)
+            logger.info("%s %s %s: recomputing (%s)", obs.name, variable, label, stale_reason)
 
         if path is None:
             continue
@@ -152,7 +161,7 @@ def _summaries_for_variable(rc: RunConfig, obs: ObsSpaceConfig, variable: str, i
             status.unreadable_cycles[label] = f"{type(exc).__name__}: {exc}"
             continue
         try:
-            write_summary(s, cache, want)
+            write_summary(s, cache, expected_key)
         except OSError as exc:
             logger.warning("Could not cache summary %s: %s", cache, exc)
         out[cycle] = s
