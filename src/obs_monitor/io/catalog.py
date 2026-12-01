@@ -30,10 +30,12 @@ found, what is missing and why.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import tarfile
 from dataclasses import dataclass, field
+from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Mapping, Protocol, Sequence
@@ -139,12 +141,39 @@ class GlobLocator:
 # ComTarballLocator: global-workflow COM tarballs
 # ---------------------------------------------------------------------------
 
+def _member_mtime_ns(member: tarfile.TarInfo) -> int:
+    """A tar member's modification time in integer nanoseconds. PAX archives keep fractions of a second."""
+    return int((Decimal(str(member.mtime)) * 1_000_000_000).to_integral_value())
+
+
+def _same_mtime_ns(file_ns: int, member_ns: int) -> bool:
+    """
+    The extracted file has the member's time. Exact to the nanosecond, except on
+    filesystems that keep only whole seconds (e.g. older Lustre), which drop the
+    fraction we set: there the whole seconds must match.
+    """
+    if file_ns == member_ns:
+        return True
+    second = 1_000_000_000
+    return file_ns % second == 0 and file_ns == member_ns - member_ns % second
+
+
+def _same_as_member(dest: Path, member: tarfile.TarInfo) -> bool:
+    """An extracted file can be reused if it has the member's size and modification time."""
+    try:
+        st = dest.stat()
+    except OSError:
+        return False
+    return dest.is_file() and st.st_size == member.size and _same_mtime_ns(st.st_mtime_ns, _member_mtime_ns(member))
+
+
 class ComTarballLocator:
     """
     Diag files inside per-cycle COM tarballs. Requested members are extracted
-    to ``extract_dir_template`` (default ``{work_dir}/{YYYYMMDDHH}/``); an
-    already-extracted file of the same size is reused, so re-running a cycle
-    does not re-extract. ``extract_dir_template`` may use ``{work_dir}``,
+    to ``extract_dir_template`` (default ``{work_dir}/{YYYYMMDDHH}/``) with
+    the member's modification time; an already-extracted file with the same
+    size and time is reused, so re-running a cycle does not re-extract, and a
+    re-made tarball is noticed. ``extract_dir_template`` may use ``{work_dir}``,
     ``{run}``, ``{component}`` and ``{cycle:...}``.
 
     The tarball is read as a stream (gzip can't seek), so all members needed
@@ -220,12 +249,14 @@ class ComTarballLocator:
                     if obs_space is None:
                         continue
                     dest = out_dir / name
-                    if not (dest.is_file() and dest.stat().st_size == member.size):
+                    if not _same_as_member(dest, member):
                         out_dir.mkdir(parents=True, exist_ok=True)
                         src = tar.extractfile(member)
                         tmp = dest.with_suffix(dest.suffix + ".part")
                         with src, open(tmp, "wb") as fh:
                             shutil.copyfileobj(src, fh, length=8 << 20)
+                        mtime_ns = _member_mtime_ns(member)          # same file -> same fingerprint every run
+                        os.utime(tmp, ns=(mtime_ns, mtime_ns))
                         tmp.replace(dest)
                         self.extracted.add(dest)
                     found[obs_space] = dest

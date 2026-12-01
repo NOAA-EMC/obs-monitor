@@ -8,6 +8,7 @@ it only finds and extracts them (reading is tested in tests/ioda).
 from __future__ import annotations
 
 import io
+import os
 import tarfile
 from datetime import datetime
 from pathlib import Path
@@ -183,6 +184,67 @@ class TestGlobLocator:
     def test_template_must_format(self, tmp_path, name):
         with pytest.raises(CatalogError, match="not valid"):
             GlobLocator(str(tmp_path / name))
+
+
+class TestExtractionTimes:
+
+    def _tar(self, comroot: Path, cycle: datetime, data: bytes, mtime: float) -> None:
+        d = comroot / f"gdas.{cycle:%Y%m%d}" / f"{cycle:%H}" / "analysis" / "atmos"
+        d.mkdir(parents=True, exist_ok=True)
+        tb = d / f"gdas.t{cycle:%H}z.atmos_analysis.ioda_hofx.tar.gz"
+        with tarfile.open(tb, "w:gz", format=tarfile.PAX_FORMAT) as tar:       # PAX keeps fractional mtimes
+            info = tarfile.TarInfo(f"diag_prepbufr_adpsfc_{cycle:%Y%m%d%H}.nc")
+            info.size, info.mtime = len(data), mtime
+            tar.addfile(info, io.BytesIO(data))
+
+    def test_extracted_file_keeps_member_time_and_is_reused(self, tmp_path):
+        self._tar(tmp_path / "com", CYCLES[0], b"a" * 100, mtime=1_700_000_000)
+        loc = ComTarballLocator(tmp_path / "com", tmp_path / "work", "atmos")
+        path = loc.locate(CYCLES[0], ["prepbufr_adpsfc"])["prepbufr_adpsfc"]
+        assert int(path.stat().st_mtime) == 1_700_000_000
+        loc2 = ComTarballLocator(tmp_path / "com", tmp_path / "work", "atmos")
+        loc2.locate(CYCLES[0], ["prepbufr_adpsfc"])
+        assert not loc2.extracted                                         # reused, not written again
+
+    def test_remade_tarball_same_size_is_re_extracted(self, tmp_path):
+        self._tar(tmp_path / "com", CYCLES[0], b"a" * 100, mtime=1_700_000_000)
+        loc = ComTarballLocator(tmp_path / "com", tmp_path / "work", "atmos")
+        path = loc.locate(CYCLES[0], ["prepbufr_adpsfc"])["prepbufr_adpsfc"]
+        self._tar(tmp_path / "com", CYCLES[0], b"b" * 100, mtime=1_700_003_600)   # analysis re-run
+        loc2 = ComTarballLocator(tmp_path / "com", tmp_path / "work", "atmos")
+        loc2.locate(CYCLES[0], ["prepbufr_adpsfc"])
+        assert path.read_bytes() == b"b" * 100 and int(path.stat().st_mtime) == 1_700_003_600
+
+    def locate(self, tmp_path):
+        loc = ComTarballLocator(tmp_path / "com", tmp_path / "work", "atmos")
+        return loc, loc.locate(CYCLES[0], ["prepbufr_adpsfc"])["prepbufr_adpsfc"]
+
+    def test_fractional_member_time_kept_exactly(self, tmp_path):
+        self._tar(tmp_path / "com", CYCLES[0], b"a" * 100, mtime=1_700_000_000.1)
+        _, path = self.locate(tmp_path)
+        assert path.stat().st_mtime_ns == 1_700_000_000_100_000_000             # not ...099999904 from a float
+        loc2, _ = self.locate(tmp_path)
+        assert not loc2.extracted
+
+    def test_replacement_within_the_same_second_is_re_extracted(self, tmp_path):
+        """Same size, same whole second, different fraction: a different file."""
+        self._tar(tmp_path / "com", CYCLES[0], b"a" * 100, mtime=1_700_000_000.25)
+        _, path = self.locate(tmp_path)
+        self._tar(tmp_path / "com", CYCLES[0], b"b" * 100, mtime=1_700_000_000.75)
+        loc2, path = self.locate(tmp_path)
+        assert loc2.extracted and path.read_bytes() == b"b" * 100
+        assert path.stat().st_mtime_ns == 1_700_000_000_750_000_000
+
+    def test_whole_second_filesystem_still_reuses(self, tmp_path):
+        """Filesystems that keep only whole seconds drop the fraction: same second still counts as the same file."""
+        self._tar(tmp_path / "com", CYCLES[0], b"a" * 100, mtime=1_700_000_000.6)
+        _, path = self.locate(tmp_path)
+        os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)                     # what such a filesystem keeps
+        loc2, _ = self.locate(tmp_path)
+        assert not loc2.extracted
+        os.utime(path, ns=(1_699_999_999_000_000_000,) * 2)                     # a different second is not
+        loc3, _ = self.locate(tmp_path)
+        assert loc3.extracted
 
 
 class TestCleanup:
