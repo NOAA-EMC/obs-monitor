@@ -231,3 +231,4 @@ def test_run_window_writes_sensor_pages_to_web_path(tmp_path):
     assert {f"atms_noaa-20_summary_{END}.png", f"atms_noaa-20_time_{END}.png",
             f"atms_noaa-20_chan_1_{END}.png", f"atms_noaa-20_chan_22_{END}.png"} <= names
     assert st.figures_written == len(names) and not list((tmp_path / "out").glob("*.png"))
+    assert sorted(st.figures) == sorted(f"rad/atms/noaa-20/{n}" for n in names)    # old-figure cleanup finds them

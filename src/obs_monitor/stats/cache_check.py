@@ -15,10 +15,11 @@ cache key, stored as these attributes:
     space and variable: its ``channels`` and ``group_map``, and the domains
     and grid from ``regions.yaml``. Figure settings and ``web_name`` are not
     included: they don't change the numbers.
-``obsmon_source_name``, ``obsmon_source_size``, ``obsmon_source_mtime``
+``obsmon_source_name``, ``obsmon_source_size``, ``obsmon_source_mtime_ns``
     The diag file it was computed from (file name, bytes, modification time
-    in whole seconds). The folder is left out on purpose, so the same file
-    extracted to a different scratch folder still matches.
+    in integer nanoseconds, as precise as the filesystem keeps it). The
+    folder is left out on purpose, so the same file extracted to a different
+    scratch folder still matches.
 
 :func:`check` compares a cached summary with what this run expects and
 returns why it can't be reused, or ``None`` if it can. The source is only
@@ -45,21 +46,27 @@ if TYPE_CHECKING:
 
 VERSION_ATTR = "obsmon_summary_version"
 CONFIG_ATTR = "obsmon_config_hash"
-SOURCE_ATTRS = ("obsmon_source_name", "obsmon_source_size", "obsmon_source_mtime")
+SOURCE_ATTRS = ("obsmon_source_name", "obsmon_source_size", "obsmon_source_mtime_ns")
 ATTRS = (VERSION_ATTR, CONFIG_ATTR) + SOURCE_ATTRS
 
 
 @dataclass(frozen=True)
 class SourceFingerprint:
-    """A diag file, as far as reuse is concerned: same name, size and modification time."""
+    """
+    A diag file, as far as reuse is concerned: same name, size and modification
+    time. The time is kept in integer nanoseconds (``st_mtime_ns``), so a
+    same-size rewrite within one second is still noticed wherever the
+    filesystem records sub-second times. Both sides of a comparison come from
+    the same filesystem, so they always have the same precision.
+    """
     name: str
     size: int
-    mtime: int
+    mtime_ns: int
 
     @classmethod
     def of(cls, path: str | Path) -> "SourceFingerprint":
         st = Path(path).stat()
-        return cls(Path(path).name, int(st.st_size), int(st.st_mtime))
+        return cls(Path(path).name, int(st.st_size), int(st.st_mtime_ns))
 
 
 @dataclass(frozen=True)
@@ -72,7 +79,7 @@ class CacheKey:
     def attrs(self) -> dict:
         out = {VERSION_ATTR: self.version, CONFIG_ATTR: self.config_hash}
         if self.source is not None:
-            out.update(zip(SOURCE_ATTRS, (self.source.name, self.source.size, self.source.mtime)))
+            out.update(zip(SOURCE_ATTRS, (self.source.name, self.source.size, self.source.mtime_ns)))
         return out
 
 

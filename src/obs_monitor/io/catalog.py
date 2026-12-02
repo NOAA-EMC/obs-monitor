@@ -35,6 +35,7 @@ import re
 import shutil
 import tarfile
 from dataclasses import dataclass, field
+from decimal import Decimal
 from datetime import datetime
 from pathlib import Path
 from typing import Iterable, Mapping, Protocol, Sequence
@@ -140,13 +141,30 @@ class GlobLocator:
 # ComTarballLocator: global-workflow COM tarballs
 # ---------------------------------------------------------------------------
 
+def _member_mtime_ns(member: tarfile.TarInfo) -> int:
+    """A tar member's modification time in integer nanoseconds. PAX archives keep fractions of a second."""
+    return int((Decimal(str(member.mtime)) * 1_000_000_000).to_integral_value())
+
+
+def _same_mtime_ns(file_ns: int, member_ns: int) -> bool:
+    """
+    The extracted file has the member's time. Exact to the nanosecond, except on
+    filesystems that keep only whole seconds (e.g. older Lustre), which drop the
+    fraction we set: there the whole seconds must match.
+    """
+    if file_ns == member_ns:
+        return True
+    second = 1_000_000_000
+    return file_ns % second == 0 and file_ns == member_ns - member_ns % second
+
+
 def _same_as_member(dest: Path, member: tarfile.TarInfo) -> bool:
     """An extracted file can be reused if it has the member's size and modification time."""
     try:
         st = dest.stat()
     except OSError:
         return False
-    return dest.is_file() and st.st_size == member.size and int(st.st_mtime) == int(member.mtime)
+    return dest.is_file() and st.st_size == member.size and _same_mtime_ns(st.st_mtime_ns, _member_mtime_ns(member))
 
 
 class ComTarballLocator:
@@ -237,7 +255,8 @@ class ComTarballLocator:
                         tmp = dest.with_suffix(dest.suffix + ".part")
                         with src, open(tmp, "wb") as fh:
                             shutil.copyfileobj(src, fh, length=8 << 20)
-                        os.utime(tmp, (member.mtime, member.mtime))   # same file -> same fingerprint every run
+                        mtime_ns = _member_mtime_ns(member)          # same file -> same fingerprint every run
+                        os.utime(tmp, ns=(mtime_ns, mtime_ns))
                         tmp.replace(dest)
                         self.extracted.add(dest)
                     found[obs_space] = dest

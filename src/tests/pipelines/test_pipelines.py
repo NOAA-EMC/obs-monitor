@@ -296,6 +296,83 @@ class TestRunWindowCleanup:
         assert user.is_file() and (tmp_path / "work" / "keep.txt").exists()
 
 
+class TestOldFigures:
+    """A rerun into the same output folder removes the figures it can no longer make."""
+
+    def pngs(self, tmp_path):
+        return sorted(p.name for p in (tmp_path / "out").rglob("*.png"))
+
+    def test_figures_listed_in_status(self, tmp_path):
+        stage_diags(tmp_path / "data")
+        run_window(run_config(tmp_path))
+        st = json.loads((tmp_path / "out" / STATUS_FILE).read_text())["obs_spaces"][0]
+        assert len(st["figures"]) == st["figures_written"] == 14
+        assert sorted(Path(f).name for f in st["figures"]) == self.pngs(tmp_path)
+
+    def test_all_summaries_stale_removes_old_figures(self, tmp_path, monkeypatch):
+        """Version bump with every diag file gone: nothing to plot, so last run's PNGs must not stay behind."""
+        stage_diags(tmp_path / "data")
+        run_window(run_config(tmp_path))
+        assert len(self.pngs(tmp_path)) == 14
+        for c in CYCLES:
+            Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
+        monkeypatch.setattr(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1)
+        st = run_window(run_config(tmp_path)).obs_spaces[0]
+        assert st.status == "no_data" and len(st.stale_cycles) == len(CYCLES)
+        assert self.pngs(tmp_path) == []
+        status = json.loads((tmp_path / "out" / STATUS_FILE).read_text())["obs_spaces"][0]
+        assert status["figures"] == [] and len(status["stale_cycles"]) == len(CYCLES)
+
+    def test_figures_made_again_are_kept(self, tmp_path):
+        stage_diags(tmp_path / "data")
+        run_window(run_config(tmp_path))
+        before = self.pngs(tmp_path)
+        run_window(run_config(tmp_path))
+        assert self.pngs(tmp_path) == before
+
+    def test_only_listed_pngs_inside_output_are_removed(self, tmp_path):
+        stage_diags(tmp_path / "data")
+        out = tmp_path / "out"
+        run_window(run_config(tmp_path))
+        mine = out / "my_notes.png"                       # the user's, never listed
+        mine.write_bytes(b"x")
+        outside = tmp_path / "outside.png"
+        outside.write_bytes(b"x")
+        target = tmp_path / "target.png"
+        target.write_bytes(b"x")
+        (out / "link.png").symlink_to(target)
+        status = json.loads((out / STATUS_FILE).read_text())
+        status["obs_spaces"][0]["figures"] += ["../outside.png", str(outside), "link.png", "obsmon_status.json"]
+        status["obs_spaces"].append({"obs_space": "prepbufr_adpupa", "figures": ["my_notes.png"]})
+        (out / STATUS_FILE).write_text(json.dumps(status))
+        for c in CYCLES:
+            Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
+        with patch.object(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1):
+            run_window(run_config(tmp_path))
+        assert mine.is_file() and outside.is_file() and target.is_file() and (out / "link.png").is_symlink()
+        assert (out / STATUS_FILE).is_file()
+        assert sorted(p.name for p in out.rglob("*.png")) == ["link.png", "my_notes.png"]
+
+    def test_unreadable_previous_status_removes_nothing(self, tmp_path, monkeypatch):
+        stage_diags(tmp_path / "data")
+        run_window(run_config(tmp_path))
+        (tmp_path / "out" / STATUS_FILE).write_text("not json")
+        for c in CYCLES:
+            Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
+        monkeypatch.setattr(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1)
+        run_window(run_config(tmp_path))
+        assert len(self.pngs(tmp_path)) == 14
+
+    def test_no_status_file_no_removal(self, tmp_path, monkeypatch):
+        stage_diags(tmp_path / "data")
+        run_window(run_config(tmp_path))
+        for c in CYCLES:
+            Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
+        monkeypatch.setattr(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1)
+        run_window(run_config(tmp_path), write_status=False)
+        assert len(self.pngs(tmp_path)) == 14
+
+
 # ---------------------------------------------------------------------------
 # workflow entry point
 # ---------------------------------------------------------------------------
