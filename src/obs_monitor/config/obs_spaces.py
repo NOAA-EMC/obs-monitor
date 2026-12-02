@@ -99,7 +99,7 @@ def _parse_obs_space(name: str, spec: Any, source: str) -> ObsSpaceConfig:
         parts = web_path.split("/") if isinstance(web_path, str) else []
         if not parts or web_path.startswith("/") or any(p in ("", ".", "..") for p in parts) \
                 or any(not p.replace("_", "").replace("-", "").isalnum() for p in parts):
-            raise ConfigError(f"{where} 'web_path' must be a relative folder like 'microwave/atms/n20' "
+            raise ConfigError(f"{where} 'web_path' must be a relative folder like 'rad/atms/n20' "
                               f"(letters, digits, '_' and '-'), got {web_path!r}.")
 
     group_map = spec.get("group_map") or {}
