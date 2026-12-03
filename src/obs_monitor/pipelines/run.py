@@ -20,11 +20,10 @@ version, same obs-space/region config, and (when the diag file is here) the
 same diag file. See :mod:`obs_monitor.stats.cache_check`. A stale number is
 never plotted.
 
-Failure policy (docs/driver-redesign-plan.md): missing or unreadable data
-never stops the run. A cycle that can't be read is a gap; an obs space that
-fails is marked ``failed`` with the reason and the others continue. Only
-configuration errors raise, and they are raised when the RunConfig is built,
-before any work.
+Failure policy: missing or unreadable data never stops the run. A cycle 
+that can't be read is a gap; an obs space that fails is marked ``failed`` 
+with the reason and the others continue. Only configuration errors raise, 
+and they are raised when the RunConfig is built, before any work.
 """
 
 from __future__ import annotations
