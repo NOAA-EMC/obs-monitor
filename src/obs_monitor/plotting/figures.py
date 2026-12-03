@@ -646,7 +646,7 @@ class ChannelHeatmapFigure(FigureBase):
 
     ``ds``: variable ``value`` on ``(channel, cycle)``. Spec keys: ``filename``,
     ``title``, ``cmap``, ``vmin``, ``vmax``, ``annotate``, ``colorbar_label``,
-    ``diverging`` (centre the colours on zero; default for O-F/O-A means).
+    ``diverging`` (center the colors on zero; default for O-F/O-A means).
     """
 
     def _render(self) -> list[tuple["plt.Figure", Path]]:
