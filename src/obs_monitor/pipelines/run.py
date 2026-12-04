@@ -20,11 +20,10 @@ version, same obs-space/region config, and (when the diag file is here) the
 same diag file. See :mod:`obs_monitor.stats.cache_check`. A stale number is
 never plotted.
 
-Failure policy (docs/driver-redesign-plan.md): missing or unreadable data
-never stops the run. A cycle that can't be read is a gap; an obs space that
-fails is marked ``failed`` with the reason and the others continue. Only
-configuration errors raise, and they are raised when the RunConfig is built,
-before any work.
+Failure policy: missing or unreadable data never stops the run. A cycle
+that can't be read is a gap; an obs space that fails is marked ``failed``
+with the reason and the others continue. Only configuration errors raise,
+and they are raised when the RunConfig is built, before any work.
 """
 
 from __future__ import annotations
@@ -41,6 +40,7 @@ from obs_monitor.config import FigureSpec, ObsSpaceConfig, RunConfig, load_defau
 from obs_monitor.io import list_simulated_variables, read_ioda
 from obs_monitor.io.catalog import ComTarballLocator, Inventory, build_inventory
 from obs_monitor.io.timewindow import format_cycle
+from obs_monitor.plotting.naming import site_name
 from obs_monitor.plotting.summary_figures import plot_obs_space
 from obs_monitor.stats import cache_check, load_regions, read_summary, reduce_cycle, stack_cycles, write_summary
 
@@ -57,7 +57,7 @@ class ObsSpaceStatus:
     ``status`` is one of:
 
     * ``ok``: data for every cycle, no figure failed (figures may be *skipped*,
-      e.g. per-channel figures not implemented yet; see ``figures_skipped``)
+      e.g. a figure type that needs a multi-channel obs space; see ``figures_skipped``)
     * ``partial``: some cycles missing/unreadable, or some figures failed
     * ``no_data``: nothing for any cycle in the window
     * ``failed``: an error stopped this obs space, or every figure failed
@@ -212,9 +212,11 @@ def _run_obs_space(rc: RunConfig, obs: ObsSpaceConfig, inv: Inventory, domains, 
         have |= set(summaries)
         stacked = stack_cycles(summaries, rc.cycles)
         latest = None
-        if wants_latest and stacked is not None and stacked.sizes.get("channel", 1) == 1:
+        if wants_latest and stacked is not None:
             latest = _latest_diag(rc, obs, variable, inv, newest_read)
-        result = plot_obs_space(stacked, obs.label, specs, rc.output_dir, latest=latest)
+        out_dir = rc.output_dir / obs.web_path if obs.web_path else rc.output_dir
+        result = plot_obs_space(stacked, obs.label, specs, out_dir, latest=latest,
+                                site=site_name(obs.web_path, obs.label))
         status.figures_written += len(result.written)
         status.figures += [_relative(p, rc.output_dir) for p in result.written]
         status.figures_failed += [f"{variable}: {d}: {e}" for d, e in result.failed]
