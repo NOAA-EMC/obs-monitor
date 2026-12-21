@@ -74,6 +74,12 @@ class ObsSpaceStatus:
     ``figures`` lists the PNGs this run wrote, relative to the output folder.
     The next run into the same folder uses it to remove figures that run no
     longer makes.
+
+    ``figure_details`` has one entry per figure in ``figures``, in the same
+    order: its ``path`` plus what it shows (``type``, ``variable``, ``field``,
+    ``stat``, ``qc``, ``channel``, ``domain``; see
+    :class:`~obs_monitor.plotting.summary_figures.PlotResult`). The experiment
+    report is built from it.
     """
 
     obs_space: str
@@ -86,6 +92,7 @@ class ObsSpaceStatus:
     stale_cycles: dict[str, str] = field(default_factory=dict)          # cycle -> why the cached summary was not used
     figures_written: int = 0
     figures: list[str] = field(default_factory=list)
+    figure_details: list[dict] = field(default_factory=list)
     figures_failed: list[str] = field(default_factory=list)
     figures_skipped: list[str] = field(default_factory=list)
     error: str | None = None
@@ -190,7 +197,7 @@ def _latest_diag(rc: RunConfig, obs: ObsSpaceConfig, variable: str, inv: Invento
 
 
 def _run_obs_space(rc: RunConfig, obs: ObsSpaceConfig, inv: Inventory, domains, grid,
-                   default_figures: Sequence[FigureSpec]) -> ObsSpaceStatus:
+                   default_figures: Sequence[FigureSpec], stamp: str | None = None) -> ObsSpaceStatus:
     status = ObsSpaceStatus(obs.name, cycles_expected=len(rc.cycles))
     variables = list(obs.variables or [])
     if not variables:
@@ -216,9 +223,11 @@ def _run_obs_space(rc: RunConfig, obs: ObsSpaceConfig, inv: Inventory, domains, 
             latest = _latest_diag(rc, obs, variable, inv, newest_read)
         out_dir = rc.output_dir / obs.web_path if obs.web_path else rc.output_dir
         result = plot_obs_space(stacked, obs.label, specs, out_dir, latest=latest,
-                                site=site_name(obs.web_path, obs.label))
+                                site=site_name(obs.web_path, obs.label), stamp=stamp)
         status.figures_written += len(result.written)
         status.figures += [_relative(p, rc.output_dir) for p in result.written]
+        status.figure_details += [{"path": _relative(p, rc.output_dir), **d}
+                                  for p, d in zip(result.written, result.details)]
         status.figures_failed += [f"{variable}: {d}: {e}" for d, e in result.failed]
         status.figures_skipped += [f"{variable}: {d}: {e}" for d, e in result.skipped]
 
@@ -275,7 +284,7 @@ def remove_old_figures(output_dir: Path, previous: dict[str, list[str]], statuse
 
 
 def run_window(rc: RunConfig, *, default_figures: Sequence[FigureSpec] | None = None,
-               write_status: bool = True) -> RunResult:
+               write_status: bool = True, stamp: str | None = None) -> RunResult:
     """
     Make every figure for every obs space in ``rc`` and (by default) write
     ``obsmon_status.json`` to ``rc.output_dir``. Never raises for data problems.
@@ -283,6 +292,10 @@ def run_window(rc: RunConfig, *, default_figures: Sequence[FigureSpec] | None = 
     When it writes the status file it also removes figures that the previous
     run into the same folder made for these obs spaces and this run didn't
     (see :func:`remove_old_figures`), so a rerun never leaves out-of-date PNGs.
+
+    ``stamp`` (e.g. the experiment name) is printed small in the corner of
+    every figure. The workflow leaves it unset, so the website's images don't
+    change.
     """
     domains, grid = load_regions()
     default_figures = default_figures or load_default_figures()
@@ -293,7 +306,7 @@ def run_window(rc: RunConfig, *, default_figures: Sequence[FigureSpec] | None = 
     statuses = []
     for obs in rc.obs_spaces:
         try:
-            st = _run_obs_space(rc, obs, inv, domains, grid, default_figures)
+            st = _run_obs_space(rc, obs, inv, domains, grid, default_figures, stamp=stamp)
         except Exception as exc:  # noqa: BLE001 - isolate obs spaces from each other
             logger.error("%s failed:\n%s", obs.name, traceback.format_exc())
             st = ObsSpaceStatus(obs.name, status="failed", cycles_expected=len(rc.cycles),

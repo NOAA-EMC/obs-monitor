@@ -232,3 +232,7 @@ def test_run_window_writes_sensor_pages_to_web_path(tmp_path):
             f"atms_noaa-20_chan_1_{END}.png", f"atms_noaa-20_chan_22_{END}.png"} <= names
     assert st.figures_written == len(names) and not list((tmp_path / "out").glob("*.png"))
     assert sorted(st.figures) == sorted(f"rad/atms/noaa-20/{n}" for n in names)    # old-figure cleanup finds them
+    by_path = {d["path"]: d for d in st.figure_details}                              # what the report filters on
+    assert by_path[f"rad/atms/noaa-20/atms_noaa-20_chan_7_{END}.png"]["channel"] == 7
+    assert by_path[f"rad/atms/noaa-20/atms_noaa-20_summary_{END}.png"]["channel"] is None
+    assert {d["channel"] for d in st.figure_details if d["path"].startswith("rad/atms/noaa-20/atms_n20_ch7_")} == {7}

@@ -94,7 +94,8 @@ class FigureBase(ABC):
     Subclasses implement :meth:`_render`, which returns a list of
     ``(matplotlib.figure.Figure, Path)`` pairs.  :meth:`save` calls
     ``_render`` and writes each figure to disk, returning the list of
-    paths actually written.
+    paths actually written. ``spec["stamp"]``, if set, is printed small in
+    the bottom-right corner of every figure (e.g. the experiment name).
     """
 
     def __init__(
@@ -135,8 +136,11 @@ class FigureBase(ABC):
         written: list[Path] = []
 
         pairs = self._render()
+        stamp = self.spec.get("stamp")
         for mpl_fig, out_path in pairs:
             try:
+                if stamp:       # e.g. the experiment name, so a figure in a slide says where it came from
+                    mpl_fig.text(0.995, 0.005, str(stamp), ha="right", va="bottom", fontsize=8, color="0.35")
                 mpl_fig.savefig(out_path, dpi=150, bbox_inches="tight")
                 logger.info("Saved figure: %s", out_path)
                 written.append(out_path)

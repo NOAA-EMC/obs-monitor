@@ -45,7 +45,7 @@ from obs_monitor.config.figures import CHANNEL_TYPES, FigureSpec
 from obs_monitor.stats.summary import FIELD_QC, QC_CLASSES, _class_masks
 
 from obs_monitor.plotting.figures import build_figure
-from obs_monitor.plotting.naming import build_site_radiance_filename, channel_label, stat_name
+from obs_monitor.plotting.naming import _safe_stem, build_site_radiance_filename, channel_label, stat_name
 
 logger = logging.getLogger(__name__)
 
@@ -55,9 +55,28 @@ STAT_LABELS = {"mean": "Mean", "rms": "RMS", "std": "Std Dev", "count": "Count"}
 
 @dataclass
 class PlotResult:
+    """
+    What :func:`plot_obs_space` made. ``details`` has one entry per path in
+    ``written``, in the same order: what the figure shows (``type``,
+    ``variable``, ``field``, ``stat``, ``qc``, ``channel``, ``domain``), so a
+    report can group and filter figures without parsing file names. Keys that
+    don't apply are ``None``.
+    """
     written: list[Path] = field(default_factory=list)
     failed: list[tuple[str, str]] = field(default_factory=list)     # (figure description, error)
     skipped: list[tuple[str, str]] = field(default_factory=list)    # (figure description, reason)
+    details: list[dict] = field(default_factory=list)
+
+    def add(self, paths: Sequence[Path], spec_type: str, variable: str, *, field: str | None = None,
+            stat: str | None = None, qc: str | None = None, channel: int | None = None,
+            domains: Sequence[str] = ()) -> None:
+        """Record written figures. A path ending in ``_<domain>_timeseries.png`` gets that domain."""
+        for path in paths:
+            name = Path(path).name
+            domain = next((d for d in domains if name.endswith(f"_{_safe_stem(d)}_timeseries.png")), None)
+            self.written.append(Path(path))
+            self.details.append({"type": spec_type, "variable": variable, "field": field, "stat": stat,
+                                 "qc": qc, "channel": channel, "domain": domain})
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +316,7 @@ def plot_obs_space(
     output_dir: str | Path,
     latest: tuple[datetime, xr.Dataset] | None = None,
     site: str | None = None,
+    stamp: str | None = None,
 ) -> PlotResult:
     """
     Make every figure in ``specs`` for one obs space and variable.
@@ -319,6 +339,10 @@ def plot_obs_space(
     site
         File stem for the website's radiance images (``<instrument>_<satellite>``,
         see :func:`~obs_monitor.plotting.naming.site_name`). Default ``ob_type``.
+    stamp
+        Text printed small in the corner of every figure, e.g. the experiment
+        name, so a figure pasted into slides says where it came from.
+        ``None`` (the workflow/website default) leaves figures unchanged.
     """
     result = PlotResult()
     if stacked is None:
@@ -328,7 +352,8 @@ def plot_obs_space(
         # One channel (e.g. VIIRS AOD) is just one field: plot it like conventional data, same file names.
         stacked = stacked.isel(channel=0, drop=True)
     if "channel" not in stacked.dims:
-        _plot_specs(stacked, ob_type, [s for s in specs if s.type not in CHANNEL_TYPES], output_dir, latest, result)
+        _plot_specs(stacked, ob_type, [s for s in specs if s.type not in CHANNEL_TYPES], output_dir, latest, result,
+                    stamp=stamp)
         result.skipped += [(_describe(s), "needs a multi-channel obs space") for s in specs if s.type in CHANNEL_TYPES]
         return result
 
@@ -336,19 +361,20 @@ def plot_obs_space(
     have = [int(c) for c in stacked["channel"].values]
     for spec in specs:
         if spec.type in CHANNEL_TYPES:
-            _plot_channel_spec(stacked, site or ob_type, spec, have, output_dir, result)
+            _plot_channel_spec(stacked, site or ob_type, spec, have, output_dir, result, stamp=stamp)
             continue
         wanted = list(spec.channels or have)
         result.skipped += [(f"{_describe(spec)} ch{c}", "channel not in the summaries")
                            for c in wanted if c not in have]
         for c in (c for c in wanted if c in have):
             _plot_specs(stacked.sel(channel=c, drop=True), channel_label(ob_type, c), [spec], output_dir,
-                        latest, result, channel=c)
+                        latest, result, channel=c, stamp=stamp)
     return result
 
 
 def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], output_dir: str | Path,
-                latest: tuple[datetime, xr.Dataset] | None, result: PlotResult, channel: int | None = None) -> None:
+                latest: tuple[datetime, xr.Dataset] | None, result: PlotResult, channel: int | None = None,
+                stamp: str | None = None) -> None:
     """Summary and latest-cycle figures for one set of fields: no channels, or one channel of a radiance."""
     variable = stacked.attrs.get("variable", "")
     points: dict[str, xr.Dataset] = {}
@@ -399,9 +425,13 @@ def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], 
             continue
         if spec.type in ("time_series", "map_gridded"):
             stat = stat_name(spec.qc, spec.stat)
+        if stamp:
+            fig_spec["stamp"] = stamp
         try:
             fig = build_figure(spec.type, ds, fig_spec, ob_type, variable, stat, Path(output_dir))
-            result.written += fig.save()
+            qc = spec.qc or ",".join(spec.qcs) or None
+            result.add(fig.save(), spec.type, variable, field=spec.field or None, stat=spec.stat or None, qc=qc,
+                       channel=channel, domains=[str(d) for d in stacked["domain"].values])
             result.failed += [(f"{desc} -> {path.name}", err) for path, err in fig.failed]
         except Exception as exc:  # noqa: BLE001 - one bad figure must not stop the rest
             logger.exception("Figure failed: %s %s", ob_type, desc)
@@ -409,14 +439,14 @@ def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], 
 
 
 def _plot_channel_spec(stacked: xr.Dataset, ob_type: str, spec: FigureSpec, have: list[int],
-                       output_dir: str | Path, result: PlotResult) -> None:
+                       output_dir: str | Path, result: PlotResult, stamp: str | None = None) -> None:
     """One of the website's sensor-page images (channel_heatmap / channel_summary / channel_series)."""
     desc = _describe(spec)
     cycle = f"{pd.to_datetime(stacked['cycle'].values[-1]):%Y%m%d%H}"
     domain, qc = spec.options.get("domain", "Global"), spec.qc or "assimilated"
     units = stacked.attrs.get("units", "")
     variable = stacked.attrs.get("variable", "")
-    jobs = []                       # (dataset, figure spec dict, description)
+    jobs = []                       # (dataset, figure spec dict, description, channel)
     try:
         if spec.type == "channel_heatmap":
             diverging = spec.stat == "mean" and spec.field in ("ombg", "oman")
@@ -426,11 +456,12 @@ def _plot_channel_spec(stacked: xr.Dataset, ob_type: str, spec: FigureSpec, have
                                                           else FIELD_LABELS[spec.field])
             jobs.append((channel_matrix_dataset(stacked, spec.field, spec.stat, spec.qc, domain),
                          {"diverging": diverging, "colorbar_label": label, "title": title, **spec.options,
-                          "filename": build_site_radiance_filename(spec.type, ob_type, cycle)}, desc))
+                          "filename": build_site_radiance_filename(spec.type, ob_type, cycle)}, desc, None))
         elif spec.type == "channel_summary":
             jobs.append((channel_window_dataset(stacked, qc, domain),
                          {"title": f"{ob_type} {domain}, {qc} obs, {_cycle_span(stacked)}", "qc": qc, "units": units,
-                          **spec.options, "filename": build_site_radiance_filename(spec.type, ob_type, cycle)}, desc))
+                          **spec.options, "filename": build_site_radiance_filename(spec.type, ob_type, cycle)}, desc,
+                         None))
         else:
             wanted = list(spec.channels or have)
             result.skipped += [(f"{desc} ch{c}", "channel not in the summaries") for c in wanted if c not in have]
@@ -438,14 +469,18 @@ def _plot_channel_spec(stacked: xr.Dataset, ob_type: str, spec: FigureSpec, have
                 jobs.append((channel_series_dataset(stacked, c, qc, domain),
                              {"title": f"{ob_type} channel {c} {domain}, {qc} obs", "qc": qc, "units": units,
                               **spec.options,
-                              "filename": build_site_radiance_filename(spec.type, ob_type, cycle, c)}, f"{desc} ch{c}"))
+                              "filename": build_site_radiance_filename(spec.type, ob_type, cycle, c)}, f"{desc} ch{c}",
+                             c))
     except KeyError as exc:
         result.skipped.append((desc, str(exc)))
         return
-    for ds, fig_spec, d in jobs:
+    for ds, fig_spec, d, channel in jobs:
+        if stamp:
+            fig_spec["stamp"] = stamp
         try:
             fig = build_figure(spec.type, ds, fig_spec, ob_type, variable, spec.type, Path(output_dir))
-            result.written += fig.save()
+            result.add(fig.save(), spec.type, variable, field=spec.field or None, stat=spec.stat or None, qc=qc,
+                       channel=channel, domains=[domain])
             result.failed += [(f"{d} -> {path.name}", err) for path, err in fig.failed]
         except Exception as exc:  # noqa: BLE001 - one bad figure must not stop the rest
             logger.exception("Figure failed: %s %s", ob_type, d)

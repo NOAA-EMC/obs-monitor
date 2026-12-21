@@ -50,11 +50,37 @@ python -m obs_monitor.pipelines.experiment \
     --output /scratch/$USER/myexpt/obsmon
 ```
 It finds every configured obs space with files between `--start` and `--end` and makes its figures.
-At the end the log lists each obs space with its status, cycles found and figures written.
+At the end the log lists each obs space with its status, cycles found and figures written, and prints
+where the report is:
+```
+Report: /scratch/$USER/myexpt/obsmon/obsmon_report.html
+  (one file: copy it anywhere (scp, WinSCP, ...) and double-click it)
+```
 
-### 4. Look at the output
+### 4. Look at the report
+`obsmon_report.html` is one file with every figure in it. Copy it to your computer and double-click it:
+it opens in your browser, with no web server or internet needed.
+```bash
+scp <your ursa login>:/scratch/$USER/myexpt/obsmon/obsmon_report.html .     # or drag it over in WinSCP
+```
+At the top, a table shows each obs space's status and any missing cycles. Below it, dropdowns pick the obs
+space, variable, channel (radiances) and domain, and the figures follow in the order most people check
+an experiment: counts, O-F / O-A over time, window maps, the newest cycle. Click a figure to enlarge it
+(arrow keys step through them), and **Save** under it downloads the PNG for slides. Every figure has the
+experiment name and cycle window in its corner, so it still says where it came from in a slide.
+
+Name the experiment with `--name` (default: the experiment folder's name). The file holds every figure,
+so it is about 4/3 the size of the PNGs together (about 15 MB for one conventional obs space plus all 22
+ATMS channels). If it gets too big to copy easily, `--linked` writes a small page that links to the PNGs
+instead (it then has to stay in the output folder, e.g. on a web server).
+
+To rebuild the report for an output folder, e.g. with another name:
+`python -m obs_monitor.pipelines.report /scratch/$USER/myexpt/obsmon --name my_expt`.
+
+### 5. Other output
 ```
 /scratch/$USER/myexpt/obsmon/
+    obsmon_report.html        the report above
     prepbufr_adpsfc_stationPressure_assimilated_mean_ombg_Global_timeseries.png
     prepbufr_adpsfc_stationPressure_assimilated_mean_ombg_map.png
     ...
@@ -78,7 +104,10 @@ the next run there.
 | `--pattern NAME` | File name under `--input`, with `{obs_space}` and `{cycle:<strftime>}`. Default `diag_{obs_space}_{cycle:%Y%m%d%H}.nc`. Sub-folders work: `"{cycle:%Y%m%d%H}/diag_{obs_space}_{cycle:%Y%m%d%H}.nc"` |
 | `--obs-space NAME ...` | Only these obs spaces, separated by spaces or commas: `--obs-space prepbufr_adpsfc prepbufr_adpupa` or `--obs-space prepbufr_adpsfc,prepbufr_adpupa` |
 | `--obs-space-config YAML` | Your own obs-space definitions, for obs spaces not in `src/obs_monitor/config/yaml/obs_spaces/` (same format) |
-| `--config YAML` | Everything above from a run YAML instead (format in `src/obs_monitor/config/run_config.py`). Can't be combined with other options |
+| `--name NAME` | Experiment name for the report and the corner of each figure (default: the experiment folder's name, i.e. the folder above `--input` if that is just called `diags`) |
+| `--linked` | Report links to the PNGs instead of holding them: a small file that has to stay in `--output` |
+| `--no-report` | Don't write `obsmon_report.html` |
+| `--config YAML` | Everything above from a run YAML instead (format in `src/obs_monitor/config/run_config.py`). Only `--name`, `--linked` and `--no-report` can be added to it |
 
 Example run YAML:
 ```yaml
@@ -87,6 +116,7 @@ source: {type: glob, template: /scratch/me/myexpt/diags/diag_{obs_space}_{cycle:
 obs_spaces: [prepbufr_adpsfc, prepbufr_adpupa]      # or: all
 output_dir: /scratch/me/myexpt/obsmon
 work_dir: /scratch/me/myexpt/obsmon/work
+report: {name: myexpt}                              # optional; also linked: true, or report: false
 ```
 
 `source` says where the diag files are. There are two types:

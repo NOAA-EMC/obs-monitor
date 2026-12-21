@@ -43,9 +43,29 @@ as ``config/yaml/obs_spaces/*.yaml``).
 
 Output
 ------
-``--output`` gets the figures, ``obsmon_status.json`` and ``summaries/`` (the
-per-cycle cache, so re-running or extending the window only reads new
-cycles).
+``--output`` gets the figures, ``obsmon_status.json``, ``obsmon_report.html``
+and ``summaries/`` (the per-cycle cache, so re-running or extending the
+window only reads new cycles).
+
+The report
+----------
+``obsmon_report.html`` has every figure in one file, with dropdowns for obs
+space, variable, channel and domain (see :mod:`obs_monitor.pipelines.report`).
+Copy that one file to your computer (scp, WinSCP, ...) and double-click it:
+no web server or internet needed. Its path is printed at the end of the run.
+
+* ``--name my_expt`` labels the report, and is printed small in the corner of
+  every figure with the cycle window, so a figure pasted into slides says
+  where it came from.
+  Default: the experiment folder's name (the folder above ``--input`` if that
+  is just called ``diags`` or similar).
+* ``--linked`` writes a small report that links to the PNGs instead of
+  holding them (for a web server; it has to stay in ``--output``).
+* ``--no-report`` skips it.
+
+These three may be given with ``--config`` too, or in the run YAML::
+
+    report: {name: my_expt, linked: false}     # or: report: false
 
 Each input gets its own cache folder, ``summaries/<name>-<input id>/``, e.g.
 ``summaries/diags-46fd7765333d/``. ``<name>`` is the folder the diag files
@@ -87,14 +107,17 @@ from obs_monitor.config import ConfigError, RunConfig, load_obs_spaces
 from obs_monitor.config.obs_spaces import DEFAULT_OBS_SPACE_DIR
 from obs_monitor.config.run_config import read_run_yaml
 from obs_monitor.io.catalog import DEFAULT_MEMBER_TEMPLATE, DEFAULT_TARBALL_TEMPLATE, CatalogError, GlobLocator
-from obs_monitor.io.timewindow import CycleError, cycle_range
+from obs_monitor.io.timewindow import CycleError, cycle_range, format_cycle
 
+from .report import write_report
 from .run import RunResult, run_window
 
 logger = logging.getLogger("obs_monitor.experiment")
 
 DEFAULT_PATTERN = "diag_{obs_space}_{cycle:%Y%m%d%H}.nc"
 INPUT_INFO = "input.json"
+#: Input folder names that say nothing about the experiment; the report name then comes from the folder above.
+GENERIC_FOLDERS = {"diag", "diags", "data", "input", "inputs", "ioda", "hofx", "obs", "files"}
 SUMMARY_NAME = "{obs_space}/{variable}/summary_{obs_space}_{variable}_{cycle:%Y%m%d%H}.nc"
 
 
@@ -116,6 +139,12 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--obs-space", nargs="+", metavar="NAME",
                    help="Obs spaces to run, separated by spaces or commas "
                         "(default: every configured obs space with files in the window).")
+    p.add_argument("--name", metavar="NAME",
+                   help="Experiment name for the report and the corner of each figure (default: the experiment "
+                        "folder's name).")
+    p.add_argument("--linked", action="store_true",
+                   help="Report links to the PNGs instead of holding them (small file, must stay in --output).")
+    p.add_argument("--no-report", action="store_true", help="Don't write obsmon_report.html.")
     p.add_argument("--obs-space-config", nargs="+", metavar="YAML",
                    help="Extra obs-space YAML file(s) or folder(s), for obs spaces not in the shipped config.")
     return p
@@ -219,23 +248,60 @@ def write_input_info(path: Path, desc: Mapping) -> None:
     os.replace(tmp, path)
 
 
-def build_run_config(args: argparse.Namespace) -> tuple[RunConfig, Path | None, dict | None] | None:
+def report_settings(value: Any, where: str) -> dict:
+    """The run YAML's ``report:`` value as ``{enabled, name, linked}``."""
+    if value is None or value is True:
+        return {"enabled": True, "name": None, "linked": False}
+    if value is False:
+        return {"enabled": False, "name": None, "linked": False}
+    if not isinstance(value, dict) or set(value) - {"name", "linked"}:
+        raise ConfigError(f"{where}: report must be false or a mapping with 'name' and/or 'linked'.")
+    if value.get("name") is not None and not isinstance(value["name"], str):
+        raise ConfigError(f"{where}: report.name must be text.")
+    if not isinstance(value.get("linked", False), bool):
+        raise ConfigError(f"{where}: report.linked must be true or false.")
+    return {"enabled": True, "name": value.get("name"), "linked": value.get("linked", False)}
+
+
+def default_name(desc: Mapping | None, output: Path) -> str:
     """
-    (RunConfig, input.json path, source description) from the command line or
-    ``--config``, with the summary cache keyed by input. None if no configured
-    obs space has files in the window.
+    A name for the experiment: the input's folder (:func:`input_label`), or
+    the folder above it when that is only called ``diags`` or similar, else
+    the output folder's name.
+    """
+    if desc:
+        label = input_label(desc)
+        if label.lower() not in GENERIC_FOLDERS and label != "input":
+            return label
+        if desc.get("type") == "glob":
+            head = str(desc.get("template") or "").split("{", 1)[0]
+            folder = Path(head if head.endswith("/") else os.path.dirname(head))
+            parent = re.sub(r"[^A-Za-z0-9._-]+", "_", folder.parent.name).strip("._-")[:40]
+            if parent and parent.lower() not in GENERIC_FOLDERS:
+                return parent
+    return Path(output).name or "experiment"
+
+
+def build_run_config(args: argparse.Namespace) -> tuple[RunConfig, Path | None, dict | None, dict] | None:
+    """
+    (RunConfig, input.json path, source description, report settings) from
+    the command line or ``--config``, with the summary cache keyed by input.
+    None if no configured obs space has files in the window.
     """
     if args.config:
         extra = [a for a in ("input", "start", "end", "output", "obs_space", "obs_space_config")
-                 if getattr(args, a)]
+                 if getattr(args, a)]          # --name, --linked and --no-report are fine with --config
         if extra or args.pattern != DEFAULT_PATTERN or args.interval != 6:
             raise ConfigError("--config cannot be combined with other options; put them in the YAML.")
         path = _abs(args.config)
         cfg = read_run_yaml(path)
         info = (None, None)
+        report = report_settings(None, path)
         if isinstance(cfg, dict):
+            cfg = dict(cfg)
+            report = report_settings(cfg.pop("report", None), path)
             cfg, *info = keyed_cache(cfg)
-        return (RunConfig.from_dict(cfg, source_name=path), *info)
+        return (RunConfig.from_dict(cfg, source_name=path), *info, report)
 
     missing = [f"--{a}" for a in ("input", "start", "end", "output") if not getattr(args, a)]
     if missing:
@@ -285,7 +351,7 @@ def build_run_config(args: argparse.Namespace) -> tuple[RunConfig, Path | None, 
     if extra_configs:
         cfg["obs_space_config"] = extra_configs
     cfg, info_path, desc = keyed_cache(cfg)
-    return RunConfig.from_dict(cfg, source_name="command line"), info_path, desc
+    return RunConfig.from_dict(cfg, source_name="command line"), info_path, desc, report_settings(None, "")
 
 
 def _report(result: RunResult) -> None:
@@ -306,7 +372,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     if built is None:
         return 1
-    rc, info_path, desc = built
+    rc, info_path, desc, report = built
+    report["enabled"] = report["enabled"] and not args.no_report
+    report["linked"] = report["linked"] or args.linked
+    name = args.name or report["name"] or default_name(desc, rc.output_dir)
     if info_path is not None:
         try:
             write_input_info(info_path, desc)
@@ -315,8 +384,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 2
         logger.info("Summary cache for this input: %s", info_path.parent)
 
-    result = run_window(rc)
+    stamp = f"{name}, {format_cycle(rc.cycles[0])}-{format_cycle(rc.cycles[-1])}"
+    result = run_window(rc, stamp=stamp)
     _report(result)
+    if report["enabled"]:
+        try:
+            path = write_report(rc.output_dir, result.to_dict(), name=name, linked=report["linked"])
+        except OSError as exc:
+            logger.error("Could not write the report: %s", exc)
+        else:
+            how = ("open it in place or from a web server; it links to the PNGs next to it" if report["linked"]
+                   else "one file: copy it anywhere (scp, WinSCP, ...) and double-click it")
+            print(f"\nReport: {path}\n  ({how})", flush=True)
     if result.figures_written == 0:
         logger.error("No figures were produced.")
         return 1

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>
+:root{--bg:#f6f4f1;--card:#fff;--ink:#1a1817;--mut:#5e5853;--line:#e2ddd7;--acc:#0d7680;--okbg:#dff1ec;
+--warn:#8a5300;--warnbg:#fff3dd;--bad:#990f3d;--badbg:#fbe3ea}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1512;--card:#2a211d;--ink:#f1ebe6;--mut:#b8aea6;--line:#43362f;
+--acc:#4fb3bc;--okbg:#183a35;--warn:#f0b45a;--warnbg:#3a2c17;--bad:#e0668f;--badbg:#3d1a26}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:1400px;margin:0 auto;padding:0 max(3vw,16px)}
+h1,h2{line-height:1.15;margin:0}
+button,select{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+code{font-size:13px;word-break:break-all}
+header{padding:24px 0 16px;border-bottom:1px solid var(--line)}
+header h1{font-size:clamp(26px,4vw,38px);font-weight:750}
+.meta{color:var(--mut);margin-top:6px}
+table.st{margin-top:16px;width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);font-size:15px}
+.st th,.st td{padding:8px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.st th{font-size:13px;color:var(--mut);font-weight:600}
+.num{text-align:right;white-space:nowrap}
+.badge{font-size:13px;font-weight:650;padding:2px 9px;border-radius:999px;white-space:nowrap}
+.ok{background:var(--okbg);color:var(--acc)}.partial{background:var(--warnbg);color:var(--warn)}
+.failed,.no_data{background:var(--badbg);color:var(--bad)}
+details.fail{margin-top:4px;font-size:13px;color:var(--mut)}
+.pick{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);margin-top:16px}
+.pick .wrap{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:flex-end;padding-top:10px;padding-bottom:10px}
+.pick label{display:flex;flex-direction:column;gap:3px;font-size:13px;color:var(--mut);font-weight:600}
+.pick select{min-height:40px;font-size:16px;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--card);max-width:260px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:40px;padding:0 13px;border-radius:999px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:14px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip[disabled]{opacity:.4;cursor:default}
+main{padding:4px 0 40px}
+section{margin-top:24px}
+section h2{font-size:21px;font-weight:700}
+section h2 small{font-size:14px;color:var(--mut);font-weight:500;margin-left:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:14px;margin-top:10px}
+figure{margin:0;background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+figure .img{display:block;width:100%;padding:0;border:0;background:#fff;cursor:zoom-in}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:8px 12px;font-size:14px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;margin-top:auto}
+figcaption .cap{flex:1 1 200px}
+figcaption code{color:var(--mut);flex:1 1 100%}
+a.save{font-size:13px;color:var(--acc);font-weight:600;text-decoration:none;border:1px solid var(--line);border-radius:6px;padding:3px 9px}
+a.save:hover{text-decoration:underline}
+.empty{margin-top:24px;padding:16px;border:1px dashed var(--line);border-radius:10px;color:var(--mut)}
+.how{margin-top:30px;color:var(--mut);font-size:15px}
+.how summary{cursor:pointer;font-weight:600;color:var(--ink)}
+.how li{margin:4px 0}
+.lb{position:fixed;inset:0;background:rgba(12,10,9,.92);display:none;z-index:20;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px}
+.lb.open{display:flex}
+.lb img{max-width:96vw;max-height:80vh;background:#fff;border-radius:6px}
+.lb p{color:#eee;margin:0;font-size:14px;text-align:center}
+.lb .nav{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.lb button,.lb a{min-height:42px;padding:0 16px;border-radius:999px;border:1px solid #666;background:#222;color:#fff;cursor:pointer;font-size:15px;display:inline-flex;align-items:center;text-decoration:none}
+@media (max-width:700px){.pick{position:static}.st td:nth-child(3),.st th:nth-child(3){display:none}}
+@media print{.pick,.lb,a.save{display:none}figure{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1 id="title">obs-monitor report</h1>
+  <div class="meta" id="meta"></div>
+</div></header>
+<div class="wrap"><table class="st"><thead><tr><th>Obs space</th><th>Status</th><th class="num">Cycles</th><th>Missing cycles</th><th class="num">Figures</th></tr></thead><tbody id="st"></tbody></table></div>
+<div class="pick"><div class="wrap">
+  <label>Obs space<select id="obs"></select></label>
+  <label>Variable<select id="var"></select></label>
+  <label id="chWrap">Channel<select id="ch"></select></label>
+  <label id="domWrap">Domain<select id="dom"></select></label>
+  <div class="chips" id="groups" role="group" aria-label="Figure groups"></div>
+</div></div>
+<main class="wrap" id="main"></main>
+<div class="wrap"><details class="how"><summary>How these numbers are computed</summary><ul>
+  <li><b>O-F</b> is observation minus background (first guess), <b>O-A</b> observation minus analysis.</li>
+  <li><b>QC classes</b> come from the diag file's QC flags: <b>assimilated</b> (flag 0), <b>monitored</b> (1, passive), <b>rejected</b> (above 1); <b>all</b> is every ob with a value.</li>
+  <li><b>Domains</b> are lat/lon boxes from <code>regions.yaml</code> (Global, NH, SH, CONUS, ...).</li>
+  <li><b>Window maps</b> are 2.5° boxes, each the mean of every ob in the box over the whole window (count-weighted, so each ob counts once). Empty boxes are blank, never zero.</li>
+  <li><b>Newest cycle</b> figures use the newest diag file in the window.</li>
+  <li><b>Missing cycles</b> are gaps in the time series, never zeros. A cycle can be missing because there was no diag file, it could not be read, or only an out-of-date cached summary was left (the reason is shown above).</li>
+</ul></details>
+<p class="how">Made by obs-monitor. To use a figure in slides: click <b>Save</b> under it, or right-click it and copy or save the image.</p></div>
+<div class="lb" id="lb" role="dialog" aria-modal="true" aria-label="Enlarged figure">
+  <img alt=""><p id="lbCap"></p>
+  <div class="nav"><button id="prev">&#8249; Previous</button><a id="lbSave" download>Save</a><button id="close">Close</button><button id="next">Next &#8250;</button></div>
+</div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+(function () {
+  var D = JSON.parse(document.getElementById("data").textContent);
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]; }); }
+  function uniq(a) { var o = []; a.forEach(function (v) { if (o.indexOf(v) < 0) o.push(v); }); return o; }
+  var ALL = "__all__";
+  var sel = {obs: null, var: null, ch: null, dom: null, groups: {}};
+  D.groups.forEach(function (g) { sel.groups[g[0]] = true; });
+  var shown = [], at = 0;
+
+  $("title").textContent = D.name ? D.name : "obs-monitor report";
+  var bad = D.status.filter(function (s) { return s.status !== "ok"; }).length;
+  $("meta").textContent = [D.window ? "Window " + D.window : "", D.n_cycles + " cycles",
+    D.status.length + " obs space" + (D.status.length === 1 ? "" : "s") + (bad ? ", " + bad + " not ok" : ", all ok"),
+    D.figs.length + " figures", D.written ? "written " + D.written : ""].filter(Boolean).join(" · ");
+
+  $("st").innerHTML = D.status.map(function (s) {
+    var extra = "";
+    if (s.error) extra += "<div>" + esc(s.error) + "</div>";
+    if (s.failed.length) extra += '<details class="fail"><summary>' + s.failed.length + " figure(s) failed</summary>" +
+      s.failed.map(function (f) { return "<div>" + esc(f) + "</div>"; }).join("") + "</details>";
+    return "<tr><td><code>" + esc(s.obs) + "</code></td><td><span class=\"badge " + esc(s.status) + "\">" +
+      esc(String(s.status).replace("_", " ")) + "</span>" + extra + "</td><td class=\"num\">" + esc(s.cycles) +
+      "</td><td>" + (s.missing.length ? s.missing.map(esc).join(", ") : "none") + "</td><td class=\"num\">" +
+      esc(s.figures) + "</td></tr>";
+  }).join("");
+
+  function fill(id, values, label, cur, all) {
+    var opts = (all ? [ALL] : []).concat(values);
+    $(id).innerHTML = opts.map(function (v) {
+      return '<option value="' + esc(v) + '">' + esc(v === ALL ? all : label(v)) + "</option>"; }).join("");
+    var v = opts.indexOf(cur) >= 0 ? cur : (values.length ? values[0] : ALL);
+    $(id).value = v;
+    return v;
+  }
+  function options() {
+    var obs = uniq(D.figs.map(function (f) { return f.obs; }));
+    sel.obs = fill("obs", obs, String, sel.obs, obs.length > 1 ? "All obs spaces" : null);
+    var p = D.figs.filter(function (f) { return sel.obs === ALL || f.obs === sel.obs; });
+    var vars = uniq(p.map(function (f) { return f.var; }));
+    sel.var = fill("var", vars, String, sel.var, vars.length > 1 ? "All variables" : null);
+    p = p.filter(function (f) { return sel.var === ALL || f.var === sel.var; });
+    var chs = uniq(p.filter(function (f) { return f.ch != null; }).map(function (f) { return String(f.ch); }))
+      .sort(function (a, b) { return a - b; });
+    $("chWrap").style.display = chs.length ? "" : "none";
+    // null = this obs space has no channels, so the next one with channels starts at its first channel
+    sel.ch = chs.length ? fill("ch", chs, function (v) { return "Channel " + v; }, sel.ch, "All channels") : null;
+    var doms = uniq(p.filter(function (f) { return f.dom; }).map(function (f) { return f.dom; }));
+    $("domWrap").style.display = doms.length ? "" : "none";
+    sel.dom = doms.length ? fill("dom", doms, String, sel.dom, "All domains") : (sel.dom === ALL ? ALL : null);
+  }
+  function matches(f) {
+    return (sel.obs === ALL || f.obs === sel.obs) && (sel.var === ALL || f.var === sel.var) &&
+      (sel.ch === ALL || sel.ch == null || f.ch == null || String(f.ch) === sel.ch) &&
+      (sel.dom === ALL || sel.dom == null || !f.dom || f.dom === sel.dom);
+  }
+  $("groups").innerHTML = D.groups.map(function (g) {
+    return '<button class="chip" aria-pressed="true" data-g="' + esc(g[0]) + '">' + esc(g[1]) + "</button>"; }).join("");
+  $("groups").addEventListener("click", function (e) {
+    var b = e.target.closest(".chip"); if (!b || b.disabled) return;
+    var g = b.getAttribute("data-g"); sel.groups[g] = !sel.groups[g];
+    b.setAttribute("aria-pressed", String(sel.groups[g])); render();
+  });
+
+  function render() {
+    var list = D.figs.filter(matches);
+    shown = [];
+    var out = "";
+    D.groups.forEach(function (g) {
+      var fs = list.filter(function (f) { return f.group === g[0]; });
+      var chip = document.querySelector('.chip[data-g="' + g[0] + '"]');
+      chip.disabled = !fs.length;
+      chip.style.display = D.figs.some(function (f) { return f.group === g[0]; }) ? "" : "none";
+      if (!fs.length || !sel.groups[g[0]]) return;
+      out += "<section><h2>" + esc(g[1]) + "<small>" + fs.length + " figure" + (fs.length === 1 ? "" : "s") +
+        "</small></h2><div class=\"grid\">" + fs.map(function (f) {
+          shown.push(f); var i = shown.length - 1;
+          var where = (sel.obs === ALL ? f.obs + " · " : "") + (sel.var === ALL ? f.var + " · " : "");
+          return '<figure><button class="img" data-i="' + i + '" aria-label="Enlarge: ' + esc(f.cap) + '"><img src="' +
+            esc(f.src) + '" alt="' + esc(f.obs + " " + f.var + ": " + f.cap) + '" loading="lazy"></button>' +
+            '<figcaption><span class="cap">' + esc(where + f.cap) + '</span><a class="save" href="' + esc(f.src) +
+            '" download="' + esc(f.file) + '">Save</a><code>' + esc(f.file) + "</code></figcaption></figure>";
+        }).join("") + "</div></section>";
+    });
+    $("main").innerHTML = out || '<div class="empty">' + (D.figs.length ?
+      "No figures match. Try another obs space, variable, channel or domain, or turn a group back on." :
+      "This run made no figures. The table above says why for each obs space.") + "</div>";
+  }
+  $("main").addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-i]"); if (b) openLb(+b.getAttribute("data-i"));
+  });
+
+  function openLb(i) { at = i; showLb(); $("lb").classList.add("open"); $("close").focus(); }
+  function showLb() {
+    var f = shown[at];
+    $("lb").querySelector("img").src = f.src;
+    $("lbCap").textContent = (at + 1) + " of " + shown.length + " · " + f.obs + " · " + f.var + " · " + f.cap;
+    $("lbSave").href = f.src; $("lbSave").setAttribute("download", f.file);
+  }
+  function step(d) { at = (at + d + shown.length) % shown.length; showLb(); }
+  function closeLb() { $("lb").classList.remove("open"); }
+  $("prev").onclick = function () { step(-1); };
+  $("next").onclick = function () { step(1); };
+  $("close").onclick = closeLb;
+  $("lb").addEventListener("click", function (e) { if (e.target.id === "lb") closeLb(); });
+  document.addEventListener("keydown", function (e) {
+    if (!$("lb").classList.contains("open")) return;
+    if (e.key === "Escape") closeLb();
+    if (e.key === "ArrowLeft") step(-1);
+    if (e.key === "ArrowRight") step(1);
+  });
+  ["obs", "var", "ch", "dom"].forEach(function (id) {
+    $(id).addEventListener("change", function () { sel[id] = $(id).value; options(); render(); });
+  });
+  options(); render();
+})();
+</script>
+</body>
+</html>
