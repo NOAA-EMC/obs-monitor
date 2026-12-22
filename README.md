@@ -65,7 +65,9 @@ scp <your ursa login>:/scratch/$USER/myexpt/obsmon/obsmon_report.html .     # or
 ```
 At the top, a table shows each obs space's status and any missing cycles. Below it, dropdowns pick the obs
 space, variable, channel (radiances) and domain, and the figures follow in the order most people check
-an experiment: counts, O-F / O-A over time, window maps, the newest cycle. Click a figure to enlarge it
+an experiment: counts, O-F / O-A over time, window maps, the newest cycle. The domain dropdown switches the
+window maps too: NH and SH are drawn polar stereographic, CONUS Lambert conformal, each zoomed to that
+domain's box from `regions.yaml` (set with `domains:` on a map figure). Click a figure to enlarge it
 (arrow keys step through them), and **Save** under it downloads the PNG for slides. Every figure has the
 experiment name and cycle window in its corner, so it still says where it came from in a slide.
 

@@ -39,7 +39,8 @@ class _TypeRules:
     defaults: tuple = ()           # (key, value) filled in when absent
 
 
-_MAP_OPTIONS = {"title", "projection", "map_domain"}
+#: ``domains``: one map per domain, each in its own view (see plotting.map_views). Default: Global only.
+_MAP_OPTIONS = {"title", "projection", "map_domain", "domains"}
 
 #: Every figure type and its keys. ``latest`` types are drawn from the newest
 #: diag file in the window (raw points), the rest from the cycle summaries.

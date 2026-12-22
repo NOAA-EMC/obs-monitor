@@ -34,6 +34,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Sequence
 
@@ -42,9 +43,11 @@ import pandas as pd
 import xarray as xr
 
 from obs_monitor.config.figures import CHANNEL_TYPES, FigureSpec
+from obs_monitor.stats.regions import load_regions
 from obs_monitor.stats.summary import FIELD_QC, QC_CLASSES, _class_masks
 
 from obs_monitor.plotting.figures import build_figure
+from obs_monitor.plotting.map_views import view_for
 from obs_monitor.plotting.naming import _safe_stem, build_site_radiance_filename, channel_label, stat_name
 
 logger = logging.getLogger(__name__)
@@ -69,14 +72,18 @@ class PlotResult:
 
     def add(self, paths: Sequence[Path], spec_type: str, variable: str, *, field: str | None = None,
             stat: str | None = None, qc: str | None = None, channel: int | None = None,
-            domains: Sequence[str] = ()) -> None:
-        """Record written figures. A path ending in ``_<domain>_timeseries.png`` gets that domain."""
+            domains: Sequence[str] = (), domain: str | None = None) -> None:
+        """
+        Record written figures. ``domain`` applies to all of them; otherwise a
+        path ending in ``_<domain>_timeseries.png`` gets that domain.
+        """
         for path in paths:
             name = Path(path).name
-            domain = next((d for d in domains if name.endswith(f"_{_safe_stem(d)}_timeseries.png")), None)
+            found = next((d for d in domains if name.endswith(f"_{_safe_stem(d)}_timeseries.png")), None)
+            domain_here = domain or found
             self.written.append(Path(path))
             self.details.append({"type": spec_type, "variable": variable, "field": field, "stat": stat,
-                                 "qc": qc, "channel": channel, "domain": domain})
+                                 "qc": qc, "channel": channel, "domain": domain_here})
 
 
 # ---------------------------------------------------------------------------
@@ -427,15 +434,54 @@ def _plot_specs(stacked: xr.Dataset, ob_type: str, specs: Sequence[FigureSpec], 
             stat = stat_name(spec.qc, spec.stat)
         if stamp:
             fig_spec["stamp"] = stamp
-        try:
-            fig = build_figure(spec.type, ds, fig_spec, ob_type, variable, stat, Path(output_dir))
-            qc = spec.qc or ",".join(spec.qcs) or None
-            result.add(fig.save(), spec.type, variable, field=spec.field or None, stat=spec.stat or None, qc=qc,
-                       channel=channel, domains=[str(d) for d in stacked["domain"].values])
-            result.failed += [(f"{desc} -> {path.name}", err) for path, err in fig.failed]
-        except Exception as exc:  # noqa: BLE001 - one bad figure must not stop the rest
-            logger.exception("Figure failed: %s %s", ob_type, desc)
-            result.failed.append((desc, f"{type(exc).__name__}: {exc}"))
+        qc = spec.qc or ",".join(spec.qcs) or None
+        if spec.type in MAP_TYPES:
+            jobs = _map_view_jobs(spec, fig_spec, desc, result)
+        else:
+            jobs = [(fig_spec, desc, None)]
+        for job_spec, job_desc, view_domain in jobs:
+            try:
+                fig = build_figure(spec.type, ds, job_spec, ob_type, variable, stat, Path(output_dir))
+                result.add(fig.save(), spec.type, variable, field=spec.field or None, stat=spec.stat or None, qc=qc,
+                           channel=channel, domains=[str(d) for d in stacked["domain"].values], domain=view_domain)
+                result.failed += [(f"{job_desc} -> {path.name}", err) for path, err in fig.failed]
+            except Exception as exc:  # noqa: BLE001 - one bad figure must not stop the rest
+                logger.exception("Figure failed: %s %s", ob_type, job_desc)
+                result.failed.append((job_desc, f"{type(exc).__name__}: {exc}"))
+
+
+#: Figure types drawn on a map; ``domains:`` makes one per domain, each in its own view.
+MAP_TYPES = frozenset({"map_gridded", "coverage_map", "scatter_map"})
+
+
+@lru_cache(maxsize=1)
+def _region_boxes() -> dict:
+    return {d.name: d for d in load_regions()[0]}
+
+
+def _map_view_jobs(spec: FigureSpec, fig_spec: dict, desc: str, result: PlotResult) -> list[tuple[dict, str, str]]:
+    """
+    ``(figure spec, description, domain for the report)`` for each of the map's
+    ``domains`` (default Global only). The Global map keeps the spec's own
+    projection and file name. A map spec with only Global records no domain,
+    so the report shows it whatever domain is picked.
+    """
+    domains = list(spec.domains or ("Global",))
+    boxes = _region_boxes()
+    jobs = []
+    for name in domains:
+        if name not in boxes:
+            result.skipped.append((f"{desc} {name}", "domain not in regions.yaml"))
+            continue
+        view = view_for(boxes[name])
+        job = dict(fig_spec)
+        if not view.is_global:
+            job.update({"projection": view.projection, "domain": view.domain, "map_domain": view.domain,
+                        "figsize": view.figsize, "round_edge": view.round_edge, "axis_labels": view.axis_labels,
+                        "colorbar_kwargs": dict(view.colorbar), "view_name": name})
+            job["title"] = f"{job.get('title') or '{ob_type}'} · {name}"
+        jobs.append((job, f"{desc} {name}" if len(domains) > 1 else desc, name if len(domains) > 1 else None))
+    return jobs
 
 
 def _plot_channel_spec(stacked: xr.Dataset, ob_type: str, spec: FigureSpec, have: list[int],

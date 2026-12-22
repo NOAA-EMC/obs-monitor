@@ -95,11 +95,11 @@ def caption(d: Mapping) -> str:
     if t == "time_series":
         return f"{fld} {stat}, {qc}{dom}"
     if t == "map_gridded":
-        return f"{fld} {stat} map, {qc}, whole window"
+        return f"{fld} {stat} map, {qc}, whole window{dom}"
     if t == "coverage_map":
-        return f"Coverage, {qc.replace(',', ', ')}, newest cycle"
+        return f"Coverage, {qc.replace(',', ', ')}, newest cycle{dom}"
     if t == "scatter_map":
-        return f"{fld} at each ob, {qc}, newest cycle"
+        return f"{fld} at each ob, {qc}, newest cycle{dom}"
     if t == "channel_summary":
         return "All channels: count and mean O-F / O-A over the window"
     if t == "channel_heatmap":

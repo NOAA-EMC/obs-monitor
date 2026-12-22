@@ -79,9 +79,13 @@ def test_status_lists_details_for_every_figure(run):
     assert {d["type"] for d in details} >= {"count_series", "time_series", "map_gridded", "coverage_map"}
     assert all(d["variable"] == "stationPressure" for d in details)
     for d in details:
-        has_domain = d["path"].endswith("_timeseries.png")
-        assert (d["domain"] is not None) == has_domain, d
-        assert d["domain"] is None or d["path"].endswith(f"_{d['domain']}_timeseries.png")
+        if d["path"].endswith("_timeseries.png"):
+            assert d["path"].endswith(f"_{d['domain']}_timeseries.png"), d
+        elif d["type"] == "map_gridded":                      # one per domain: Global keeps the old name
+            suffix = "_map.png" if d["domain"] == "Global" else f"_{d['domain']}_map.png"
+            assert d["domain"] and d["path"].endswith(suffix), d
+        else:
+            assert d["domain"] is None, d                       # Global-only maps: shown for every domain
 
 
 def test_stamp_is_drawn_only_when_given(tmp_path):
