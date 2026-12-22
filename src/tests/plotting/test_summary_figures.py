@@ -102,7 +102,7 @@ class TestFigureSpecs:
         ({"type": "map_gridded", "field": "ombg", "stat": "mean", "qc": "rejected"}, "qc for map_gridded"),
         ({"type": "time_series", "field": "ombg", "stat": "mean"}, "missing"),
         ({"type": "time_series", "field": "ombg", "stat": "mean", "qc": "all", "domain": ["NH"]}, "unknown key"),
-        ({"type": "map_gridded", "field": "ombg", "stat": "mean", "qc": "assimilated", "domains": ["NH"]},
+        ({"type": "map_gridded", "field": "ombg", "stat": "mean", "qc": "assimilated", "domain": "NH"},
          "unknown key"),
         ({"type": "time_series", "field": "ombg", "stat": "mean", "qc": "all", "domains": "NH"}, "domains"),
     ])
@@ -185,6 +185,8 @@ class TestPlotObsSpace:
             [f"prepbufr_adpsfc_stationPressure_assimilated_mean_{f}_{d}_timeseries.png"
              for f in ("ombg", "oman") for d in ("Global", "NH", "SH", "CONUS")]
             + [f"prepbufr_adpsfc_stationPressure_assimilated_mean_{f}_map.png" for f in ("ombg", "oman")]
+            + [f"prepbufr_adpsfc_stationPressure_assimilated_mean_{f}_{d}_map.png"
+               for f in ("ombg", "oman") for d in ("NH", "SH", "CONUS")]
             + ["prepbufr_adpsfc_stationPressure_count_ombg_Global_timeseries.png",
                "prepbufr_adpsfc_stationPressure_coverage_map.png",
                "prepbufr_adpsfc_stationPressure_assimilated_scatter_ombg_map.png",
@@ -194,7 +196,7 @@ class TestPlotObsSpace:
 
     def test_latest_maps_skipped_without_a_diag_file(self, stacked, tmp_path, no_coastlines):
         r = plot_obs_space(stacked, "x", load_default_figures(), tmp_path)
-        assert len(r.written) == 11
+        assert len(r.written) == 17                     # 11 + regional window maps (NH, SH, CONUS for O-F and O-A)
         assert [d for d, why in r.skipped] == ["coverage_map ombg assimilated",
                                                "scatter_map ombg assimilated", "scatter_map oman assimilated"]
         assert all("no diag file" in why for d, why in r.skipped)
@@ -232,7 +234,7 @@ class TestPlotObsSpace:
 
         with patch.object(sf, "build_figure", flaky):
             r = plot_obs_space(stacked, "x", load_default_figures(), tmp_path, latest=latest_points())
-        assert len(r.written) == 12 and len(r.failed) == 2 and "boom" in r.failed[0][1]
+        assert len(r.written) == 12 and len(r.failed) == 8 and "boom" in r.failed[0][1]     # 2 maps x 4 domains
 
     def test_save_failure_reported(self, stacked, tmp_path):
         spec = parse_figure_spec({"type": "time_series", "field": "ombg", "stat": "mean", "qc": "assimilated",
@@ -267,7 +269,7 @@ class TestNewFigureSpecs:
         ({"type": "count_series", "field": "ombg", "qc": ["all", "all"]}, "list of distinct"),
         ({"type": "count_series", "field": "ombg", "stat": "mean"}, "unknown key"),
         ({"type": "count_series", "field": "ombg", "log_scale": "yes"}, "log_scale"),
-        ({"type": "coverage_map", "domains": ["Global"]}, "unknown key"),
+        ({"type": "coverage_map", "domain": "Global"}, "unknown key"),
         ({"type": "coverage_map", "marker_size": 0}, "marker_size"),
         ({"type": "scatter_map", "field": "ombg"}, "missing"),
         ({"type": "scatter_map", "field": "ombg", "qc": ["assimilated"]}, "qc for scatter_map"),

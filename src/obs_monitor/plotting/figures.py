@@ -37,6 +37,7 @@ from pathlib import Path
 
 import numpy as np
 import matplotlib
+import matplotlib.path as mpath
 matplotlib.use("Agg")  # non-interactive backend; safe for batch/HPC use
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.dates as mdates  # noqa: E402
@@ -94,7 +95,8 @@ class FigureBase(ABC):
     Subclasses implement :meth:`_render`, which returns a list of
     ``(matplotlib.figure.Figure, Path)`` pairs.  :meth:`save` calls
     ``_render`` and writes each figure to disk, returning the list of
-    paths actually written.
+    paths actually written. ``spec["stamp"]``, if set, is printed small in
+    the bottom-right corner of every figure (e.g. the experiment name).
     """
 
     def __init__(
@@ -135,8 +137,11 @@ class FigureBase(ABC):
         written: list[Path] = []
 
         pairs = self._render()
+        stamp = self.spec.get("stamp")
         for mpl_fig, out_path in pairs:
             try:
+                if stamp:       # e.g. the experiment name, so a figure in a slide says where it came from
+                    mpl_fig.text(0.995, 0.005, str(stamp), ha="right", va="bottom", fontsize=8, color="0.35")
                 mpl_fig.savefig(out_path, dpi=150, bbox_inches="tight")
                 logger.info("Saved figure: %s", out_path)
                 written.append(out_path)
@@ -398,21 +403,23 @@ class MapGriddedFigure(FigureBase):
         plot1.projection = projection
         plot1.domain = domain
         plot1.add_map_features(["coastline", "borders"])
-        plot1.add_xlabel(xlabel="Longitude", fontsize=10)
-        plot1.add_ylabel(ylabel="Latitude", fontsize=10)
+        if self.spec.get("axis_labels", True):
+            plot1.add_xlabel(xlabel="Longitude", fontsize=10)
+            plot1.add_ylabel(ylabel="Latitude", fontsize=10)
         plot1.add_title(label=title, loc="center", fontsize=12)
         plot1.add_grid()
-        plot1.add_colorbar(label=cb_label, fontsize=10, extend="both")
+        plot1.add_colorbar(label=cb_label, fontsize=10, extend="both", **self.spec.get("colorbar_kwargs", {}))
 
-        fig_obj = CreateFigure(figsize=(12, 6))
+        fig_obj = CreateFigure(figsize=tuple(self.spec.get("figsize", (12, 6))))
         fig_obj.plot_list = [plot1]
         fig_obj.create_figure()
 
         mpl_fig: plt.Figure = fig_obj.fig
+        _finish_map(mpl_fig, self.spec)
 
         out_name = build_map_filename(
             self.ob_type, self.variable, self.stat,
-            label=self.spec.get("label"),
+            label=self.spec.get("label"), domain=self.spec.get("view_name"),
         )
         out_path = self.output_dir / out_name
 
@@ -437,6 +444,17 @@ def _cycle_times(ds: xr.Dataset) -> list[datetime]:
             for t in ds.coords["analysisCycle"].values.astype("int64")]
 
 
+def _finish_map(fig: "plt.Figure", spec: dict) -> None:
+    """Polar views (``spec["round_edge"]``): clip the map to a circle at the domain's edge latitude."""
+    if not spec.get("round_edge"):
+        return
+    theta = np.linspace(0, 2 * np.pi, 200)
+    circle = mpath.Path(np.column_stack([np.sin(theta), np.cos(theta)]) * 0.5 + 0.5)
+    for ax in fig.axes:
+        if hasattr(ax, "set_boundary"):          # the GeoAxes, not the colorbar
+            ax.set_boundary(circle, transform=ax.transAxes)
+
+
 def _map_figure(layers: list, spec: dict, title: str, colorbar_label: str | None = None) -> "plt.Figure":
     """One global (or regional) map with ``layers``, coastlines, grid and optional colorbar."""
     plot1 = CreatePlot()
@@ -444,17 +462,19 @@ def _map_figure(layers: list, spec: dict, title: str, colorbar_label: str | None
     plot1.projection = spec.get("projection", "plcarr")
     plot1.domain = spec.get("map_domain", spec.get("domain", "global"))
     plot1.add_map_features(["coastline", "borders"])
-    plot1.add_xlabel(xlabel="Longitude", fontsize=10)
-    plot1.add_ylabel(ylabel="Latitude", fontsize=10)
+    if spec.get("axis_labels", True):
+        plot1.add_xlabel(xlabel="Longitude", fontsize=10)
+        plot1.add_ylabel(ylabel="Latitude", fontsize=10)
     plot1.add_title(label=title, loc="center", fontsize=12)
     plot1.add_grid()
     if colorbar_label is not None:
-        plot1.add_colorbar(label=colorbar_label, fontsize=10, extend="both")
+        plot1.add_colorbar(label=colorbar_label, fontsize=10, extend="both", **spec.get("colorbar_kwargs", {}))
     else:
         plot1.add_legend(loc="lower left", fontsize=9, markerscale=3)
-    fig_obj = CreateFigure(figsize=(12, 6))
+    fig_obj = CreateFigure(figsize=tuple(spec.get("figsize", (12, 6))))
     fig_obj.plot_list = [plot1]
     fig_obj.create_figure()
+    _finish_map(fig_obj.fig, spec)
     return fig_obj.fig
 
 
@@ -571,7 +591,8 @@ class CoverageMapFigure(FigureBase):
         fig = _map_figure(layers, self.spec, title)
         _apply_layer_colors(fig, {layer.label: layer.color for layer in layers}, legend_order=[
             layer.label for layer in reversed(layers)])
-        return [(fig, self.output_dir / build_map_filename(self.ob_type, self.variable, "coverage"))]
+        return [(fig, self.output_dir / build_map_filename(self.ob_type, self.variable, "coverage",
+                                                           domain=self.spec.get("view_name")))]
 
 
 class ScatterMapFigure(FigureBase):
@@ -607,7 +628,8 @@ class ScatterMapFigure(FigureBase):
             cycle=self.ds.attrs.get("cycle", ""), n=int(keep.sum()))
         fig = _map_figure([layer], self.spec, title, colorbar_label=self.spec.get("colorbar_label", self.variable))
         qc, _, fld = self.stat.partition("_")
-        name = build_map_filename(self.ob_type, self.variable, f"{qc}_scatter", label=fld)
+        name = build_map_filename(self.ob_type, self.variable, f"{qc}_scatter", label=fld,
+                                  domain=self.spec.get("view_name"))
         return [(fig, self.output_dir / name)]
 
 

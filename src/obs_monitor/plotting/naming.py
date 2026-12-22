@@ -18,6 +18,11 @@ Gridded map::
     {ob_type}_{variable}_{stat}_{label}_map.png
     prepbufr_adpsfc_stationPressure_assimilated_mean_ombg_map.png
 
+A map for one domain other than Global (``domains:`` on the map figure, see
+:mod:`~obs_monitor.plotting.map_views`) adds the domain before ``map``::
+
+    prepbufr_adpsfc_stationPressure_assimilated_mean_ombg_NH_map.png
+
 Count series (number of obs by QC class), one PNG per domain::
 
     {ob_type}_{variable}_count_{field}_{domain}_timeseries.png
@@ -76,11 +81,18 @@ def build_timeseries_filename(ob_type: str, variable: str, stat: str, domain: st
     return "_".join(_safe_stem(p) for p in parts) + ".png"
 
 
-def build_map_filename(ob_type: str, variable: str, stat: str, label: str | None = None) -> str:
-    """``{ob_type}_{variable}_{stat}_{label}_map.png`` (``label`` optional)."""
+def build_map_filename(ob_type: str, variable: str, stat: str, label: str | None = None,
+                       domain: str | None = None) -> str:
+    """
+    ``{ob_type}_{variable}_{stat}_{label}_map.png`` (``label`` optional). A
+    regional view adds its domain before ``map``: ``..._{label}_{domain}_map.png``.
+    The global map (``domain`` None or ``"Global"``) keeps the original name.
+    """
     parts = [ob_type, variable, stat]
     if label:
         parts.append(label)
+    if domain and domain != "Global":
+        parts.append(domain)
     parts.append("map")
     return "_".join(_safe_stem(p) for p in parts) + ".png"
 

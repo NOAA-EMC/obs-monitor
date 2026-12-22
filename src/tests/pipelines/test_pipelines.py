@@ -76,7 +76,7 @@ class TestRunWindow:
         assert st.status == "partial"
         assert st.missing_cycles == [f"{CYCLES[1]:%Y%m%d%H}"]
         assert st.cycles_with_data == 3 and st.variables == ["stationPressure"]
-        assert st.figures_written == 14 and not st.figures_failed                # 10 website + 4 new
+        assert st.figures_written == 20 and not st.figures_failed                # 10 website + 10 new
         names = {p.name for p in (tmp_path / "out").glob("*.png")}
         assert "prepbufr_adpsfc_stationPressure_assimilated_mean_ombg_Global_timeseries.png" in names
         assert {"prepbufr_adpsfc_stationPressure_count_ombg_Global_timeseries.png",
@@ -102,7 +102,7 @@ class TestRunWindow:
             res = run_window(run_config(tmp_path))
         assert reduce.call_count == 0 and res.obs_spaces[0].status == "ok"
         assert reads.call_count == 1                        # only the newest file, for the latest-cycle maps
-        assert res.obs_spaces[0].figures_written == 14
+        assert res.obs_spaces[0].figures_written == 20
 
     def test_first_run_reads_each_diag_once(self, tmp_path):
         """The newest file read for its summary is reused by the latest-cycle maps."""
@@ -115,7 +115,7 @@ class TestRunWindow:
         stage_diags(tmp_path / "data", skip=[CYCLES[-1]])
         with patch.object(runmod, "plot_obs_space", wraps=runmod.plot_obs_space) as plot:
             st = run_window(run_config(tmp_path)).obs_spaces[0]
-        assert st.figures_written == 14
+        assert st.figures_written == 20
         latest_cycle, latest_ds = plot.call_args.kwargs["latest"]
         assert latest_cycle == CYCLES[-2] and latest_ds.sizes["Location"] == 300
 
@@ -123,7 +123,7 @@ class TestRunWindow:
         stage_diags(tmp_path / "data")
         Path(DIAG.format(root=tmp_path / "data", c=CYCLES[-1], o="prepbufr_adpsfc")).write_text("not netcdf")
         st = run_window(run_config(tmp_path)).obs_spaces[0]
-        assert st.figures_written == 14 and not st.figures_failed
+        assert st.figures_written == 20 and not st.figures_failed
 
     def test_cached_cycle_survives_diag_cleanup(self, tmp_path):
         stage_diags(tmp_path / "data")
@@ -136,7 +136,7 @@ class TestRunWindow:
         Path(DIAG.format(root=tmp_path / "data", c=CYCLES[2], o="prepbufr_adpsfc")).write_text("not netcdf")
         st = run_window(run_config(tmp_path)).obs_spaces[0]
         assert st.status == "partial" and list(st.unreadable_cycles) == [f"{CYCLES[2]:%Y%m%d%H}"]
-        assert st.figures_written == 14
+        assert st.figures_written == 20
 
     def test_obs_space_failures_isolated(self, tmp_path):
         stage_diags(tmp_path / "data", "prepbufr_adpsfc")
@@ -225,7 +225,7 @@ class TestCacheCheck:
         assert st.status == "partial" and st.missing_cycles == [c0]
         assert st.stale_cycles == {c0: f"summary version {cache_check.SUMMARY_VERSION - 1}, "
                                        f"current {cache_check.SUMMARY_VERSION}"}
-        assert st.figures_written == 14
+        assert st.figures_written == 20
         status = json.loads((tmp_path / "out" / STATUS_FILE).read_text())
         assert status["obs_spaces"][0]["stale_cycles"] == st.stale_cycles
 
@@ -306,14 +306,14 @@ class TestOldFigures:
         stage_diags(tmp_path / "data")
         run_window(run_config(tmp_path))
         st = json.loads((tmp_path / "out" / STATUS_FILE).read_text())["obs_spaces"][0]
-        assert len(st["figures"]) == st["figures_written"] == 14
+        assert len(st["figures"]) == st["figures_written"] == 20
         assert sorted(Path(f).name for f in st["figures"]) == self.pngs(tmp_path)
 
     def test_all_summaries_stale_removes_old_figures(self, tmp_path, monkeypatch):
         """Version bump with every diag file gone: nothing to plot, so last run's PNGs must not stay behind."""
         stage_diags(tmp_path / "data")
         run_window(run_config(tmp_path))
-        assert len(self.pngs(tmp_path)) == 14
+        assert len(self.pngs(tmp_path)) == 20
         for c in CYCLES:
             Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
         monkeypatch.setattr(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1)
@@ -361,7 +361,7 @@ class TestOldFigures:
             Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
         monkeypatch.setattr(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1)
         run_window(run_config(tmp_path))
-        assert len(self.pngs(tmp_path)) == 14
+        assert len(self.pngs(tmp_path)) == 20
 
     def test_no_status_file_no_removal(self, tmp_path, monkeypatch):
         stage_diags(tmp_path / "data")
@@ -370,7 +370,7 @@ class TestOldFigures:
             Path(DIAG.format(root=tmp_path / "data", c=c, o="prepbufr_adpsfc")).unlink()
         monkeypatch.setattr(cache_check, "SUMMARY_VERSION", cache_check.SUMMARY_VERSION + 1)
         run_window(run_config(tmp_path), write_status=False)
-        assert len(self.pngs(tmp_path)) == 14
+        assert len(self.pngs(tmp_path)) == 20
 
 
 # ---------------------------------------------------------------------------
