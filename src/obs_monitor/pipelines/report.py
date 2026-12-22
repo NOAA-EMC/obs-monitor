@@ -30,11 +30,22 @@ then the radiance sensor-page images.
 
 Size
 ----
-Embedded figures make the file about 4/3 the size of the PNGs together. If
-that passes :data:`LARGE_REPORT_BYTES`, a warning suggests ``--linked``,
-which writes a small page that links to the PNGs next to it instead (for a
-web server, or for viewing in place). A linked report only works while it
-stays in the output folder.
+Figures are embedded with a 256-colour palette (:func:`compact_png`): our
+figures are flat colours, lines and text, so this takes them to about 40% of
+their size with no visible difference (the colour scales keep their smooth
+look). Same pixels count, still PNG, so **Save** and pasting into slides work
+as before. The PNGs in the output folder are untouched.
+``--original-pngs`` embeds them byte for byte instead.
+
+Embedding base64 adds 1/3, so a report is about half the size of the PNGs
+together. If it passes :data:`LARGE_REPORT_BYTES`, a warning suggests
+``--linked``, which writes a small page that links to the PNGs next to it
+instead (for a web server, or for viewing in place). A linked report only
+works while it stays in the output folder.
+
+A longer window doesn't make a bigger report: it is the same figures with
+more points. The number of obs spaces, variables, channels and map domains
+is what counts.
 """
 
 from __future__ import annotations
@@ -42,9 +53,12 @@ from __future__ import annotations
 import argparse
 import base64
 import html
+import io
 import json
 import logging
+import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -56,6 +70,8 @@ STATUS_FILE = "obsmon_status.json"
 
 #: Above this size (embedded), the log suggests ``--linked``.
 LARGE_REPORT_BYTES = 150 * 1024 * 1024
+#: Threads for compressing figures (Pillow and zlib release the GIL). Capped to be gentle on shared login nodes.
+COMPACT_THREADS = max(1, min(8, os.cpu_count() or 1))
 
 #: (key, heading), in the order they appear in the report.
 GROUPS: tuple[tuple[str, str], ...] = (
@@ -81,6 +97,26 @@ _FIELD_ORDER = ["ombg", "oman", "obs"]
 _STAT_ORDER = ["count", "mean", "rms", "std"]
 FIELD_LABELS = {"ombg": "O-F", "oman": "O-A", "obs": "Obs"}
 STAT_LABELS = {"mean": "mean", "rms": "RMS", "std": "std dev", "count": "count"}
+
+
+def compact_png(data: bytes) -> bytes:
+    """
+    The PNG re-saved with a 256-colour palette (median cut), if that's smaller.
+    Figures with see-through pixels, and anything Pillow can't read, are
+    returned unchanged.
+    """
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
+            if "A" in im.getbands() and im.getchannel("A").getextrema()[0] < 255:
+                return data
+            small = im.convert("RGB").quantize(256, method=Image.Quantize.MEDIANCUT)
+            out = io.BytesIO()
+            small.save(out, "PNG", compress_level=9)
+        return out.getvalue() if out.tell() < len(data) else data
+    except Exception:  # noqa: BLE001 - never lose a figure over compression
+        return data
 
 
 def caption(d: Mapping) -> str:
@@ -127,9 +163,11 @@ def _domain_order(found: set[str]) -> list[str]:
     return (["Global"] if "Global" in found else []) + rest
 
 
-def collect(status: Mapping, output_dir: Path, linked: bool = False) -> tuple[list[dict], int, int]:
+def collect(status: Mapping, output_dir: Path, linked: bool = False,
+            compact: bool = True) -> tuple[list[dict], int, int]:
     """
-    The figures for the report, sorted: ``(figures, bytes of PNG, listed but missing)``.
+    The figures for the report, sorted: ``(figures, bytes of PNG on disk, listed but missing)``.
+    Embedded figures go through :func:`compact_png` unless ``compact`` is False.
     Each figure dict has ``obs``, ``var``, ``ch``, ``dom``, ``group``, ``cap``,
     ``file`` (name to save as) and ``src`` (data URI, or relative path when
     ``linked``).
@@ -138,6 +176,7 @@ def collect(status: Mapping, output_dir: Path, linked: bool = False) -> tuple[li
     domains = _domain_order({d["domain"] for s in status.get("obs_spaces", [])
                              for d in s.get("figure_details") or [] if d.get("domain")})
     root = Path(output_dir).resolve()
+    paths = []
     for st in status.get("obs_spaces", []):
         details = st.get("figure_details") or []
         for d in sorted(details, key=lambda d: _sort_key(d, domains)):
@@ -146,12 +185,19 @@ def collect(status: Mapping, output_dir: Path, linked: bool = False) -> tuple[li
             if not rel.endswith(".png") or root not in path.parents or not path.is_file():
                 missing += 1
                 continue
-            data = path.read_bytes() if not linked else b""
             size += path.stat().st_size
-            src = (Path(rel).as_posix() if linked else "data:image/png;base64," + base64.b64encode(data).decode())
+            paths.append(path)
             figs.append({"obs": st["obs_space"], "var": d.get("variable") or "", "ch": d.get("channel"),
                          "dom": d.get("domain"), "group": TYPE_GROUP.get(d.get("type"), "other"),
-                         "cap": caption(d), "file": path.name, "src": src})
+                         "cap": caption(d), "file": path.name, "src": Path(rel).as_posix()})
+    if not linked:
+        def embed(path: Path) -> str:
+            data = path.read_bytes()
+            data = compact_png(data) if compact else data
+            return "data:image/png;base64," + base64.b64encode(data).decode()
+        with ThreadPoolExecutor(COMPACT_THREADS) as pool:
+            for fig, src in zip(figs, pool.map(embed, paths)):
+                fig["src"] = src
     return figs, size, missing
 
 
@@ -181,17 +227,18 @@ def build_html(status: Mapping, figs: list[dict], name: str) -> str:
 
 
 def write_report(output_dir: str | Path, status: Mapping | None = None, *, name: str | None = None,
-                 linked: bool = False) -> Path:
+                 linked: bool = False, compact: bool = True) -> Path:
     """
     Write ``obsmon_report.html`` into ``output_dir`` and return its path.
     ``status`` is a run's status (``RunResult.to_dict()``); by default it is
     read from ``obsmon_status.json`` in ``output_dir``. ``name`` labels the
-    report (default: the output folder's name).
+    report (default: the output folder's name). ``compact=False`` embeds the
+    PNGs byte for byte (see "Size" above).
     """
     output_dir = Path(output_dir)
     if status is None:
         status = json.loads((output_dir / STATUS_FILE).read_text())
-    figs, size, missing = collect(status, output_dir, linked)
+    figs, size, missing = collect(status, output_dir, linked, compact)
     if missing:
         logger.warning("Report: %d figure(s) listed in the status are not on disk and were left out", missing)
     name = name or output_dir.resolve().name
@@ -201,7 +248,8 @@ def write_report(output_dir: str | Path, status: Mapping | None = None, *, name:
     tmp.write_text(page, encoding="utf-8")
     tmp.replace(path)
     mb = path.stat().st_size / 1024 ** 2
-    logger.info("Report: %d figures, %.1f MB%s", len(figs), mb, " (links to the PNGs)" if linked else "")
+    how = " (links to the PNGs)" if linked else f" (figures {size / 1024 ** 2:.1f} MB on disk)"
+    logger.info("Report: %d figures, %.1f MB%s", len(figs), mb, how)
     if not linked and path.stat().st_size > LARGE_REPORT_BYTES:
         logger.warning("Report is %.0f MB. If that is too big to copy easily, use --linked for a small page "
                        "that links to the PNGs (it then has to stay in %s).", mb, output_dir)
@@ -216,13 +264,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--name", help="Experiment name shown in the report (default: the folder's name).")
     p.add_argument("--linked", action="store_true",
                    help="Link to the PNGs instead of embedding them (small file, must stay in DIR).")
+    p.add_argument("--original-pngs", action="store_true",
+                   help="Embed the PNGs byte for byte instead of with a 256-colour palette (about 2.5x bigger).")
     args = p.parse_args(argv)
     folder = Path(args.output).expanduser().resolve()
     if not (folder / STATUS_FILE).is_file():
         logger.error("%s has no %s: not an obs-monitor output folder?", folder, STATUS_FILE)
         return 2
     try:
-        path = write_report(folder, name=args.name, linked=args.linked)
+        path = write_report(folder, name=args.name, linked=args.linked, compact=not args.original_pngs)
     except (OSError, ValueError, KeyError, TypeError) as exc:
         logger.error("Could not write the report: %s", exc)
         return 1

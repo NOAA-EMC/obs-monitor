@@ -72,12 +72,14 @@ domain's box from `regions.yaml` (set with `domains:` on a map figure). Click a 
 experiment name and cycle window in its corner, so it still says where it came from in a slide.
 
 Name the experiment with `--name` (default: the experiment folder's name). The file holds every figure,
-so it is about 4/3 the size of the PNGs together (about 15 MB for one conventional obs space plus all 22
-ATMS channels). If it gets too big to copy easily, `--linked` writes a small page that links to the PNGs
-instead (it then has to stay in the output folder, e.g. on a web server).
+stored with a 256-colour palette: about half the size of the PNGs together, with no visible difference
+(the PNGs in the output folder are untouched). A longer window doesn't make it bigger, more obs spaces,
+channels and map domains do. If it still gets too big to copy easily, `--linked` writes a small page that
+links to the PNGs instead (it then has to stay in the output folder, e.g. on a web server).
 
 To rebuild the report for an output folder, e.g. with another name:
-`python -m obs_monitor.pipelines.report /scratch/$USER/myexpt/obsmon --name my_expt`.
+`python -m obs_monitor.pipelines.report /scratch/$USER/myexpt/obsmon --name my_expt`
+(add `--original-pngs` to embed the PNGs byte for byte).
 
 ### 5. Other output
 ```

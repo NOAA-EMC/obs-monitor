@@ -281,3 +281,59 @@ def test_rebuild_command(run, capsys):
 
 def test_rebuild_command_needs_a_status_file(tmp_path):
     assert report.main([str(tmp_path)]) == 2
+
+
+# ---------------------------------------------------------------------------
+# Smaller embedded figures
+# ---------------------------------------------------------------------------
+
+def _embedded(path: Path) -> list[bytes]:
+    import base64
+    return [base64.b64decode(f["src"].split(",", 1)[1]) for f in page_data(path)["figs"]]
+
+
+def test_embedded_figures_use_a_palette_and_keep_their_size(run):
+    from PIL import Image
+    import io
+    report.write_report(run)
+    st = json.loads((run / STATUS_FILE).read_text())["obs_spaces"][0]
+    data = _embedded(run / report.REPORT_FILE)
+    names = [f["file"] for f in page_data(run / report.REPORT_FILE)["figs"]]
+    on_disk = {Path(p).name: run / p for p in st["figures"]}
+    assert all(Image.open(io.BytesIO(b)).mode == "P" for b in data)          # 256-colour palette
+    assert sum(map(len, data)) < 0.7 * sum(p.stat().st_size for p in on_disk.values())
+    for name, b in zip(names, data):
+        with Image.open(on_disk[name]) as a:
+            assert Image.open(io.BytesIO(b)).size == a.size, name              # same pixel count
+
+
+def test_palette_looks_the_same(run):
+    """Mean difference under 1 of 255 on every figure: invisible, colour scales stay smooth."""
+    import io
+    import numpy as np
+    from PIL import Image
+    st = json.loads((run / STATUS_FILE).read_text())["obs_spaces"][0]
+    for rel in st["figures"]:
+        raw = (run / rel).read_bytes()
+        a = np.asarray(Image.open(io.BytesIO(raw)).convert("RGB"), np.int16)
+        b = np.asarray(Image.open(io.BytesIO(report.compact_png(raw))).convert("RGB"), np.int16)
+        assert np.abs(a - b).mean() < 1.0, rel
+
+
+def test_original_pngs_option_embeds_exact_bytes(run):
+    assert report.main([str(run), "--original-pngs"]) == 0
+    st = json.loads((run / STATUS_FILE).read_text())["obs_spaces"][0]
+    order = [f["file"] for f in page_data(run / report.REPORT_FILE)["figs"]]
+    by_name = {Path(p).name: (run / p).read_bytes() for p in st["figures"]}
+    assert _embedded(run / report.REPORT_FILE) == [by_name[n] for n in order]
+    report.write_report(run, name="my_expt")
+
+
+def test_compact_png_leaves_odd_inputs_alone(tmp_path):
+    import io
+    from PIL import Image
+    assert report.compact_png(b"not a png") == b"not a png"
+    see_through = Image.new("RGBA", (40, 40), (255, 0, 0, 0))
+    buf = io.BytesIO()
+    see_through.save(buf, "PNG")
+    assert report.compact_png(buf.getvalue()) == buf.getvalue()             # transparency kept as is
