@@ -308,3 +308,21 @@ def test_non_unix_epoch(tmp_path):
     assert times[3] == np.datetime64("2026-09-30T18:00:00", "ns")
     assert times[4] == np.datetime64("2026-09-30T17:00:00", "ns")
     assert np.isnat(times[2])
+
+
+def test_missing_times_raise_no_numpy_warning(tmp_path):
+    """A fill-valued dateTime becomes NaT without NumPy's 'generic unit' deprecation warning."""
+    import warnings
+    path = tmp_path / "diag_prepbufr_adpsfc_2026093018.nc"
+    write_adpsfc(path)
+    with nc4.Dataset(path, "a") as ds:
+        t = ds.groups["MetaData"].variables["dateTime"]
+        vals = t[:]
+        vals[0] = t._FillValue if hasattr(t, "_FillValue") else -9999
+        if not hasattr(t, "_FillValue"):
+            t.missing_value = -9999
+        t[:] = vals
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        ds = read_ioda(path, "stationPressure")
+    assert np.isnat(ds["dateTime"].values[0])

@@ -59,10 +59,18 @@ Report: /scratch/$USER/myexpt/obsmon/obsmon_report.html
 
 ### 4. Look at the report
 `obsmon_report.html` is one file with every figure in it. Copy it to your computer and double-click it:
-it opens in your browser, with no web server or internet needed.
+it opens in your browser, with no web server or internet needed. Run `scp` **on your computer**, not on
+the HPC:
 ```bash
-scp <your ursa login>:/scratch/$USER/myexpt/obsmon/obsmon_report.html .     # or drag it over in WinSCP
+# On the NOAA network or VPN: straight from the data transfer node (dtn-ursa, dtn-hera, ...)
+scp First.Last@dtn-ursa.fairmont.rdhpcs.noaa.gov:/scratch/First.Last/myexpt/obsmon/obsmon_report.html .
+
+# From anywhere: through your SSH tunnel. Log in to the HPC as usual and note the
+# "Local port XXXXX forwarded" line, then in a second terminal on your computer:
+scp -P XXXXX First.Last@localhost:/scratch/First.Last/myexpt/obsmon/obsmon_report.html .
 ```
+In WinSCP, connect to the same host (or `localhost` and your port) and drag the file over. On Windows,
+PowerShell has `scp` built in. (Write the HPC path out in full: `$USER` would be your computer's user name.)
 At the top, a table shows each obs space's status and any missing cycles. Below it, dropdowns pick the obs
 space, variable, channel (radiances) and domain, and the figures follow in the order most people check
 an experiment: counts, O-F / O-A over time, window maps, the newest cycle. The domain dropdown switches the

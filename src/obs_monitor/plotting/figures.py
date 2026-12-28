@@ -30,6 +30,8 @@ EMCPy is a hard runtime requirement.  If it cannot be imported, a clear
 
 from __future__ import annotations
 
+import importlib.metadata
+import json
 import logging
 from abc import ABC, abstractmethod
 from datetime import datetime, timezone
@@ -42,19 +44,36 @@ matplotlib.use("Agg")  # non-interactive backend; safe for batch/HPC use
 import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.dates as mdates  # noqa: E402
 
-# Hard EMCPy requirement — fail loudly at import time if missing.
+#: The EMCPy commit obs-monitor is tested with (same as requirements.txt; a test checks).
+#: EMCPy's version can't tell commits apart: every pre-V2 release is 0.0.1, every V2 commit 2.0.0.
+EMCPY_COMMIT = "d9aaf04032d65c41b734348930d6965cc242a75b"
+_EMCPY_INSTALL = f'pip install --force-reinstall --no-deps "git+https://github.com/NOAA-EMC/emcpy.git@{EMCPY_COMMIT}"'
+
 try:
     from emcpy.plots.plots import BarPlot, HeatMap, HorizontalLine, LinePlot
     from emcpy.plots.create_plots import CreatePlot, CreateFigure
     from emcpy.plots.map_plots import MapGridded, MapScatter
 except ImportError as _emcpy_err:
     raise ImportError(
-        "EMCPy is required for obs_monitor.plotting.figures but could not be "
-        "imported.  Install it with: pip install emcpy\n"
-        f"Original error: {_emcpy_err}"
+        f"obs-monitor needs EMCPy at the commit in requirements.txt ({_emcpy_err}). EMCPy is not on PyPI, so "
+        f"install it with:\n    {_EMCPY_INSTALL}\nor everything with: pip install -r requirements.txt"
     ) from _emcpy_err
 
 logger = logging.getLogger(__name__)
+
+
+def _installed_emcpy_commit() -> str | None:
+    """The commit pip recorded when it installed EMCPy from git, or None if it didn't."""
+    try:
+        record = importlib.metadata.distribution("emcpy").read_text("direct_url.json")
+        return json.loads(record)["vcs_info"]["commit_id"]
+    except Exception:  # noqa: BLE001 - not a pip install from git: nothing to compare
+        return None
+
+
+if (_commit := _installed_emcpy_commit()) and _commit != EMCPY_COMMIT:
+    logger.warning("EMCPy is at commit %s, obs-monitor is tested with %s. If figures fail or look wrong, install "
+                   "the tested commit: %s", _commit[:7], EMCPY_COMMIT[:7], _EMCPY_INSTALL)
 
 # ---------------------------------------------------------------------------
 # Colour cycle for multi-domain time-series lines

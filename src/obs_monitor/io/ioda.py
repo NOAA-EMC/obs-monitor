@@ -243,7 +243,7 @@ def _decode_time(var: nc4.Variable) -> np.ndarray:
 
     out = np.datetime64(epoch, "s") + secs.astype("timedelta64[s]")
     out = out.astype("datetime64[ns]")
-    out[mask] = np.datetime64("NaT")
+    out[mask] = np.datetime64("NaT", "ns")       # a bare "NaT" has no unit, which NumPy 2.5+ deprecates
     return out
 
 
